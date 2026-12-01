@@ -123,4 +123,19 @@ class RedisRateLimitFilterTest {
         assertEquals(5, configured.getRegisterLimit());
         assertEquals(Duration.ofHours(1), configured.getRegisterWindow());
     }
+
+    @Test
+    @DisplayName("With trust-user-id-header=false (gateway) a client-sent X-User-Id cannot pick the bucket")
+    void untrustedUserIdHeaderIsIgnored() throws Exception {
+        RateLimitProperties props = new RateLimitProperties();
+        props.setTrustUserIdHeader(false);
+        RedisRateLimitFilter gatewayFilter = new RedisRateLimitFilter(service, new RateLimitConfigurations(props));
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/auth/login");
+        request.addHeader("X-User-Id", "spoofed-1");
+        request.setRemoteAddr("10.0.0.9");
+
+        gatewayFilter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(service).tryConsume(eq("login:10.0.0.9"), eq(10), eq(Duration.ofMinutes(1)));
+    }
 }

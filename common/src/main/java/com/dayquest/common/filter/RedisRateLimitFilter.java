@@ -90,7 +90,7 @@ public class RedisRateLimitFilter extends OncePerRequestFilter {
      */
     private String resolveBucketKey(HttpServletRequest request) {
         // Try to get user ID from header (set after authentication)
-        String userId = request.getHeader("X-User-Id");
+        String userId = rateLimitConfigurations.isTrustUserIdHeader() ? request.getHeader("X-User-Id") : null;
 
         if (userId != null && !userId.isEmpty()) {
             return userId;

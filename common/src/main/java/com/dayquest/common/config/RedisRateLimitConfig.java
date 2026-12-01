@@ -48,6 +48,15 @@ public class RedisRateLimitConfig {
     public static class RateLimitProperties {
         private Map<String, EndpointLimit> endpoints = new HashMap<>();
         private DefaultLimits defaults = new DefaultLimits();
+        /**
+         * Key buckets on X-User-Id. True behind the gateway, which sets that header from
+         * the JWT. The gateway itself sets this false: its limiter runs before the JWT is
+         * checked, so the header there is whatever the client sent.
+         */
+        private boolean trustUserIdHeader = true;
+
+        public boolean isTrustUserIdHeader() { return trustUserIdHeader; }
+        public void setTrustUserIdHeader(boolean trustUserIdHeader) { this.trustUserIdHeader = trustUserIdHeader; }
 
         public static class EndpointLimit {
             private int capacity = 100;
@@ -216,6 +225,10 @@ public class RedisRateLimitConfig {
 
         public RateLimitProperties.DefaultLimits getDefaults() {
             return properties.getDefaults();
+        }
+
+        public boolean isTrustUserIdHeader() {
+            return properties.isTrustUserIdHeader();
         }
 
         public RateLimitProperties.EndpointLimit getEndpointLimit(String endpoint) {
