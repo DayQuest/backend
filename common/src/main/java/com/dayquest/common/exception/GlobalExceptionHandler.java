@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -75,7 +76,13 @@ public class GlobalExceptionHandler {
             return handleConstraintViolationException((ConstraintViolationException) ex.getMostSpecificCause(), request);
         }
         logger.error("Transaction failed: {} - Path: {}", ex.getMessage(), request.getDescription(false));
-        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Transaction error: " + ex.getMessage());
+        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, GENERIC_ERROR_MESSAGE);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNoResourceFound(NoResourceFoundException ex, WebRequest request) {
+        logger.debug("No route: {}", request.getDescription(false));
+        return buildErrorResponse(HttpStatus.NOT_FOUND, "Not found");
     }
 
     @ExceptionHandler(MissingRequestHeaderException.class)
@@ -98,8 +105,11 @@ public class GlobalExceptionHandler {
         logger.error("Path: {}", request.getDescription(false));
         logger.error("Exception: {} - Message: {}", ex.getClass().getSimpleName(), ex.getMessage());
         logger.error("Stack trace:", ex);
-        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred: " + ex.getMessage());
+        // The details stay in the log: exception text can carry internal hosts, ports and SQL.
+        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, GENERIC_ERROR_MESSAGE);
     }
+
+    static final String GENERIC_ERROR_MESSAGE = "An unexpected error occurred. Please try again.";
 
     protected ResponseEntity<Map<String, Object>> buildErrorResponse(HttpStatus status, String message) {
         Map<String, Object> body = new HashMap<>();
