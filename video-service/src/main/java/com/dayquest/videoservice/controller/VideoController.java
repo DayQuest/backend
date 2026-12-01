@@ -50,7 +50,9 @@ public class VideoController {
             @RequestParam(value = "description", required = false) String description,
             @RequestParam(value = "questUuid", required = false) UUID questUuid,
             @RequestParam(value = "hashtags", required = false) List<String> hashtags,
-            @RequestHeader("X-User-Id") String userIdHeader) {
+            @RequestHeader("X-User-Id") String userIdHeader,
+            @RequestParam(value = "questTitle", required = false) String questTitle,
+            @RequestHeader(value = "X-Username", required = false) String username) {
 
         UUID userUuid = UUID.fromString(userIdHeader);
 
@@ -64,6 +66,9 @@ public class VideoController {
         request.setDescription(description);
         request.setQuestUuid(questUuid);
         request.setHashtags(hashtags);
+        request.setQuestTitle(questTitle != null && questTitle.length() > MAX_QUEST_TITLE_LENGTH
+                ? questTitle.substring(0, MAX_QUEST_TITLE_LENGTH) : questTitle);
+        request.setUploaderUsername(username);
 
         return videoService.uploadVideo(file, request, userUuid)
                 .thenApply(video -> ResponseEntity.ok((Object) videoService.toDTO(video, userUuid)))
@@ -76,6 +81,7 @@ public class VideoController {
 
     static final int MAX_TITLE_LENGTH = 100;
     static final int MAX_DESCRIPTION_LENGTH = 1000;
+    static final int MAX_QUEST_TITLE_LENGTH = 255;
 
     /** Cheap checks before anything is stored; null means the upload may proceed. */
     static ResponseEntity<Object> validateUpload(MultipartFile file, String title, String description) {
@@ -158,6 +164,18 @@ public class VideoController {
         UUID currentUserUuid = UUID.fromString(userIdHeader);
         List<VideoDTO> dtos = videoService.getVideosByOwner(currentUserUuid).stream()
                 .map(v -> videoService.toDTO(v, currentUserUuid))
+                .toList();
+        return ResponseEntity.ok(dtos);
+    }
+
+    @GetMapping("/user/{userUuid}")
+    @Operation(summary = "Get a user's public videos (ACTIVE only), newest first")
+    public ResponseEntity<List<VideoDTO>> getUserVideos(
+            @PathVariable UUID userUuid,
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader) {
+        UUID viewer = userIdHeader != null && !userIdHeader.isBlank() ? UUID.fromString(userIdHeader) : null;
+        List<VideoDTO> dtos = videoService.getPublicVideosByOwner(userUuid).stream()
+                .map(v -> videoService.toDTO(v, viewer))
                 .toList();
         return ResponseEntity.ok(dtos);
     }

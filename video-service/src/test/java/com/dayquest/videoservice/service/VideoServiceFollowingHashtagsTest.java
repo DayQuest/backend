@@ -1,6 +1,7 @@
 package com.dayquest.videoservice.service;
 
 import com.dayquest.common.events.VideoHashtagsEvent;
+import com.dayquest.common.events.VideoUploadedEvent;
 import com.dayquest.common.messaging.RabbitMQConstants;
 import com.dayquest.videoservice.dto.VideoDTO;
 import com.dayquest.videoservice.dto.VideoUploadRequest;
@@ -92,6 +93,8 @@ class VideoServiceFollowingHashtagsTest {
         VideoUploadRequest req = VideoUploadRequest.builder()
                 .title("My Quest")
                 .hashtags(List.of("#DayQuest", " fitness!", "dayquest", "###"))
+                .uploaderUsername("luca")
+                .questTitle("Buy just one grape")
                 .build();
 
         when(videoRepository.save(any(Video.class))).thenAnswer(inv -> {
@@ -117,5 +120,34 @@ class VideoServiceFollowingHashtagsTest {
         when(videoRatingRepository.findByUserUuidAndVideoUuid(userId, videoId)).thenReturn(Optional.empty());
         VideoDTO dto = videoService.toDTO(saved, userId);
         assertEquals(List.of("dayquest", "fitness"), dto.getHashtags());
+        assertEquals("luca", dto.getUsername());
+        assertEquals("Buy just one grape", dto.getQuestTitle());
+    }
+
+    @Test
+    @DisplayName("A quest upload publishes VideoUploadedEvent so quest-service can mark the quest done")
+    void questUploadPublishesUploadedEvent() {
+        UUID userId = UUID.randomUUID();
+        UUID videoId = UUID.randomUUID();
+        UUID questId = UUID.randomUUID();
+        MockMultipartFile file = new MockMultipartFile("file", "clip.mp4", "video/mp4", new byte[]{1, 2, 3});
+        VideoUploadRequest req = VideoUploadRequest.builder().title("Quest clip").questUuid(questId).build();
+        when(videoRepository.save(any(Video.class))).thenAnswer(inv -> {
+            Video v = inv.getArgument(0);
+            if (v.getUuid() == null) {
+                v.setUuid(videoId);
+            }
+            return v;
+        });
+        when(storageService.uploadVideo(any(), eq(videoId))).thenReturn("clip.mp4");
+
+        videoService.uploadVideo(file, req, userId).join();
+
+        org.mockito.ArgumentCaptor<VideoUploadedEvent> captor = org.mockito.ArgumentCaptor.forClass(VideoUploadedEvent.class);
+        verify(rabbitTemplate).convertAndSend(eq(RabbitMQConstants.VIDEO_EXCHANGE),
+                eq(RabbitMQConstants.VIDEO_UPLOADED_ROUTING_KEY), captor.capture());
+        assertEquals(userId, captor.getValue().getUserUuid());
+        assertEquals(questId, captor.getValue().getQuestUuid());
+        assertEquals(videoId, captor.getValue().getVideoUuid());
     }
 }

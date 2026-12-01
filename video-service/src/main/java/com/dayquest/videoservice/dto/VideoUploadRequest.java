@@ -25,6 +25,13 @@ public class VideoUploadRequest {
 
     private List<String> hashtags;
 
+    /** Display title of the quest, shown under the video; never trusted for anything else. */
+    @Size(max = 255, message = "Quest title must be less than 255 characters")
+    private String questTitle;
+
+    /** Set from the gateway's X-Username header, never from the client body. */
+    private String uploaderUsername;
+
 
 
 

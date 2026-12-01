@@ -1,6 +1,7 @@
 package com.dayquest.videoservice.service;
 
 import com.dayquest.common.events.VideoHashtagsEvent;
+import com.dayquest.common.events.VideoUploadedEvent;
 import com.dayquest.common.messaging.RabbitMQConstants;
 import com.dayquest.videoservice.dto.VideoDTO;
 import com.dayquest.videoservice.dto.VideoUploadRequest;
@@ -80,6 +81,8 @@ public class VideoService {
             video.setDescription(request.getDescription());
             video.setUserUuid(userUuid);
             video.setQuestUuid(request.getQuestUuid());
+            video.setQuestTitle(request.getQuestTitle());
+            video.setUploaderUsername(request.getUploaderUsername());
             List<String> normalizedHashtags = normalizeHashtags(request.getHashtags());
             video.setHashtags(normalizedHashtags);
             video.setStatus(VideoStatus.PROCESSING);
@@ -112,6 +115,17 @@ public class VideoService {
                             new VideoHashtagsEvent(savedVideo.getUuid(), normalizedHashtags, LocalDateTime.now()));
                 } catch (Exception e) {
                     logger.warn("Failed to publish hashtags event for video {}: {}", savedVideo.getUuid(), e.getMessage());
+                }
+            }
+            if (uploaded && savedVideo.getQuestUuid() != null && rabbitTemplate != null) {
+                try {
+                    rabbitTemplate.convertAndSend(
+                            RabbitMQConstants.VIDEO_EXCHANGE,
+                            RabbitMQConstants.VIDEO_UPLOADED_ROUTING_KEY,
+                            new VideoUploadedEvent(savedVideo.getUuid(), userUuid,
+                                    savedVideo.getQuestUuid(), LocalDateTime.now()));
+                } catch (Exception e) {
+                    logger.warn("Failed to publish upload event for video {}: {}", savedVideo.getUuid(), e.getMessage());
                 }
             }
             return savedVideo;
@@ -176,6 +190,14 @@ public class VideoService {
 
     public List<Video> getVideosByOwner(UUID userUuid) {
         return videoRepository.findByUserUuidOrderByCreatedAtDesc(userUuid);
+    }
+
+    /** What anyone may see on a profile: only finished, non-deleted videos. */
+    public List<Video> getPublicVideosByOwner(UUID userUuid) {
+        return videoRepository.findByUserUuidAndStatusAndDeletedFalse(userUuid, VideoStatus.ACTIVE).stream()
+                .sorted(java.util.Comparator.comparing(Video::getCreatedAt,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .toList();
     }
 
     public Page<Video> getVideosByQuest(UUID questUuid, Pageable pageable) {
@@ -413,7 +435,9 @@ public class VideoService {
         dto.setTitle(video.getTitle());
         dto.setDescription(video.getDescription());
         dto.setUserUuid(video.getUserUuid());
+        dto.setUsername(video.getUploaderUsername());
         dto.setQuestUuid(video.getQuestUuid());
+        dto.setQuestTitle(video.getQuestTitle());
         dto.setUpVotes(video.getUpVotes());
         dto.setDownVotes(video.getDownVotes());
         dto.setViews(video.getViews());

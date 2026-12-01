@@ -43,7 +43,7 @@ class VideoControllerTest {
                 "<html><script>alert(1)</script></html>".getBytes());
 
         ResponseEntity<Object> response = videoController.uploadVideo(
-                fake, "Title", null, null, null, UUID.randomUUID().toString()).join();
+                fake, "Title", null, null, null, UUID.randomUUID().toString(), null, null).join();
 
         assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, response.getStatusCode());
         org.mockito.Mockito.verifyNoInteractions(videoService);
@@ -100,11 +100,46 @@ class VideoControllerTest {
         when(videoService.toDTO(saved, userId)).thenReturn(dto);
 
         ResponseEntity<Object> response = videoController.uploadVideo(
-                file, "Title", "Desc", null, List.of("#quest", "daily"), userId.toString()).join();
+                file, "Title", "Desc", null, List.of("#quest", "daily"), userId.toString(), null, null).join();
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         ArgumentCaptor<VideoUploadRequest> reqCaptor = ArgumentCaptor.forClass(VideoUploadRequest.class);
         verify(videoService).uploadVideo(eq(file), reqCaptor.capture(), eq(userId));
         assertEquals(List.of("#quest", "daily"), reqCaptor.getValue().getHashtags());
+    }
+
+    @Test
+    @DisplayName("Stores the gateway's X-Username and the quest title so the feed can show them")
+    void shouldForwardUsernameAndQuestTitle() {
+        UUID userId = UUID.randomUUID();
+        MockMultipartFile file = new MockMultipartFile("file", "clip.mp4", "video/mp4", MP4_HEADER);
+        Video saved = Video.builder().uuid(UUID.randomUUID()).build();
+
+        when(videoService.uploadVideo(eq(file), any(VideoUploadRequest.class), eq(userId)))
+                .thenReturn(CompletableFuture.completedFuture(saved));
+        when(videoService.toDTO(saved, userId)).thenReturn(VideoDTO.builder().build());
+
+        videoController.uploadVideo(file, "Title", "Desc", UUID.randomUUID(), null, userId.toString(),
+                "Buy just one grape", "luca").join();
+
+        ArgumentCaptor<VideoUploadRequest> reqCaptor = ArgumentCaptor.forClass(VideoUploadRequest.class);
+        verify(videoService).uploadVideo(eq(file), reqCaptor.capture(), eq(userId));
+        assertEquals("luca", reqCaptor.getValue().getUploaderUsername());
+        assertEquals("Buy just one grape", reqCaptor.getValue().getQuestTitle());
+    }
+
+    @Test
+    @DisplayName("GET /videos/user/{uuid} returns that user's active videos, guests included")
+    void userVideosForGuest() {
+        UUID owner = UUID.randomUUID();
+        Video active = Video.builder().uuid(UUID.randomUUID()).build();
+        VideoDTO dto = VideoDTO.builder().uuid(active.getUuid()).build();
+        when(videoService.getPublicVideosByOwner(owner)).thenReturn(List.of(active));
+        when(videoService.toDTO(active, null)).thenReturn(dto);
+
+        ResponseEntity<List<VideoDTO>> response = videoController.getUserVideos(owner, null);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(List.of(dto), response.getBody());
     }
 }

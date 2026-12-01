@@ -58,6 +58,7 @@ public class SecurityProperties {
     private static final List<String> DEFAULT_OPTIONAL_AUTH_GET_PATHS = Arrays.asList(
             "/videos",
             "/videos/*",
+            "/videos/user/*",
             "/comments/video/**",
             "/comments/quest/**",
             "/comments/count/**",

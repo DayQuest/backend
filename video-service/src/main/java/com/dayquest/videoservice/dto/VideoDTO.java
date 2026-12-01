@@ -23,6 +23,7 @@ public class VideoDTO {
     private UUID userUuid;
     private String username;
     private UUID questUuid;
+    private String questTitle;
     private int upVotes;
     private int downVotes;
     private int views;
