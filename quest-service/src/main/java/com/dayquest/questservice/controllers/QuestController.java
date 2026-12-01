@@ -412,6 +412,8 @@ public class QuestController {
         dto.setCreatorUsername(quest.getCreatorUsername());
         dto.setTitle(quest.getTitle());
         dto.setDescription(quest.getDescription());
+        dto.setTitleEn(quest.getTitleEn());
+        dto.setDescriptionEn(quest.getDescriptionEn());
         dto.setLikes(quest.getLikes());
         dto.setDislikes(quest.getDislikes());
         dto.setScore(quest.getScore());

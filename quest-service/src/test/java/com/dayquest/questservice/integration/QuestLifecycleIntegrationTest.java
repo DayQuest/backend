@@ -47,6 +47,25 @@ class QuestLifecycleIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void seededQuestsAreGermanFirstWithEnglishTranslations() {
+        List<com.dayquest.questservice.models.Quest> seeded = questRepository.findAll().stream()
+                .filter(q -> q.getCreatorUuid() == null && "DayQuest".equals(q.getCreatorUsername()))
+                .toList();
+
+        assertThat(seeded).hasSize(70);
+        // Every seeded quest got a German primary text and kept its English one.
+        assertThat(seeded).allSatisfy(q -> {
+            assertThat(q.getTitleEn()).isNotBlank();
+            assertThat(q.getDescriptionEn()).isNotBlank();
+            assertThat(q.getTitle()).isNotEqualTo(q.getTitleEn());
+        });
+        assertThat(seeded).anySatisfy(q -> {
+            assertThat(q.getTitle()).isEqualTo("Zehn Kniebeugen");
+            assertThat(q.getTitleEn()).isEqualTo("Ten squats");
+        });
+    }
+
+    @Test
     void newUserGetsADailyQuestFromTheSeededPool() throws Exception {
         MvcResult started = mockMvc.perform(get("/quests/daily")
                         .header("X-User-Id", UUID.randomUUID().toString()))

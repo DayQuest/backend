@@ -17,6 +17,9 @@ public class QuestDTO {
     private String creatorUsername;
     private String title;
     private String description;
+    /** English translation, or null; the app shows it when its language is English. */
+    private String titleEn;
+    private String descriptionEn;
     private int likes;
     private int dislikes;
     private int score;

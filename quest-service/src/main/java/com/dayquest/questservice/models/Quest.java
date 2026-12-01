@@ -18,6 +18,10 @@ public class Quest {
     private String title;
     @Column(length = 1000)
     private String description;
+    /** Optional English translation; title/description are the primary (German) text. */
+    private String titleEn;
+    @Column(length = 1000)
+    private String descriptionEn;
     private int likes;
     private int dislikes;
     private String creatorUsername;
