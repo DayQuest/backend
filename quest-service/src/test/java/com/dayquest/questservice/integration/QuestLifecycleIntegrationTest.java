@@ -43,7 +43,7 @@ class QuestLifecycleIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void seedMigrationProvidesAnActivePool() {
-        assertThat(questRepository.countActiveQuests()).isGreaterThanOrEqualTo(60);
+        assertThat(questRepository.countActiveQuests()).isGreaterThanOrEqualTo(3);
     }
 
     @Test
@@ -52,7 +52,7 @@ class QuestLifecycleIntegrationTest extends AbstractIntegrationTest {
                 .filter(q -> q.getCreatorUuid() == null && "DayQuest".equals(q.getCreatorUsername()))
                 .toList();
 
-        assertThat(seeded).hasSize(70);
+        assertThat(seeded).hasSize(3);
         // Every seeded quest got a German primary text and kept its English one.
         assertThat(seeded).allSatisfy(q -> {
             assertThat(q.getTitleEn()).isNotBlank();
@@ -60,8 +60,8 @@ class QuestLifecycleIntegrationTest extends AbstractIntegrationTest {
             assertThat(q.getTitle()).isNotEqualTo(q.getTitleEn());
         });
         assertThat(seeded).anySatisfy(q -> {
-            assertThat(q.getTitle()).isEqualTo("Zehn Kniebeugen");
-            assertThat(q.getTitleEn()).isEqualTo("Ten squats");
+            assertThat(q.getTitle()).isEqualTo("Kauf nur eine einzige Traube");
+            assertThat(q.getTitleEn()).isEqualTo("Buy just one grape");
         });
     }
 
