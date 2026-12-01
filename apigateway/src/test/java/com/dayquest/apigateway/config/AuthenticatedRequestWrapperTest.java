@@ -14,6 +14,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class AuthenticatedRequestWrapperTest {
 
     @Test
+    @DisplayName("Forwards the client address as X-Real-IP when no proxy set one")
+    void setsRealIpFromRemoteAddressWhenMissing() {
+        MockHttpServletRequest originalRequest = new MockHttpServletRequest();
+        originalRequest.setRemoteAddr("203.0.113.7");
+
+        AuthenticatedRequestWrapper wrapper = new AuthenticatedRequestWrapper(originalRequest);
+
+        assertEquals("203.0.113.7", wrapper.getHeader("X-Real-IP"));
+        assertTrue(Collections.list(wrapper.getHeaderNames()).contains("X-Real-IP"));
+    }
+
+    @Test
+    @DisplayName("Keeps X-Real-IP set by Nginx")
+    void keepsRealIpFromProxy() {
+        MockHttpServletRequest originalRequest = new MockHttpServletRequest();
+        originalRequest.setRemoteAddr("172.18.0.5");
+        originalRequest.addHeader("X-Real-IP", "198.51.100.23");
+
+        AuthenticatedRequestWrapper wrapper = new AuthenticatedRequestWrapper(originalRequest);
+
+        assertEquals("198.51.100.23", wrapper.getHeader("X-Real-IP"));
+    }
+
+    @Test
     @DisplayName("Should add custom header")
     void shouldAddCustomHeader() {
         MockHttpServletRequest originalRequest = new MockHttpServletRequest();

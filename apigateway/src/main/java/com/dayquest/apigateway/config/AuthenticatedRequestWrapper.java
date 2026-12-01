@@ -31,7 +31,16 @@ public class AuthenticatedRequestWrapper extends HttpServletRequestWrapper {
                 }
             }
         }
+        // Services rate-limit guests by X-Real-IP. Nginx sets it in production;
+        // without it (local, or a misconfigured proxy) every guest would be keyed
+        // on the gateway's own IP and share one bucket. Never overwrite Nginx's value.
+        String realIp = request.getHeader(REAL_IP_HEADER);
+        if ((realIp == null || realIp.isBlank()) && request.getRemoteAddr() != null) {
+            customHeaders.put(REAL_IP_HEADER, request.getRemoteAddr());
+        }
     }
+
+    static final String REAL_IP_HEADER = "X-Real-IP";
 
     public void setHeader(String name, String value) {
         this.customHeaders.put(name, value);
