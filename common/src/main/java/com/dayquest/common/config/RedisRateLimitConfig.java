@@ -1,5 +1,6 @@
 package com.dayquest.common.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -27,8 +28,9 @@ public class RedisRateLimitConfig {
      */
     @Bean
     public RedisRateLimitService redisRateLimitService(StringRedisTemplate redisTemplate,
-                                                         RateLimitProperties properties) {
-        return new RedisRateLimitService(redisTemplate, properties);
+                                                         RateLimitProperties properties,
+                                                         @Value("${spring.application.name:app}") String namespace) {
+        return new RedisRateLimitService(redisTemplate, properties, namespace);
     }
 
     /**
@@ -92,10 +94,16 @@ public class RedisRateLimitConfig {
     public static class RedisRateLimitService {
         private final StringRedisTemplate redisTemplate;
         private final RateLimitProperties properties;
+        // The gateway and the service behind it both run this limiter against one Redis.
+        // Without a per-service namespace a single request was counted twice in the same
+        // bucket, halving every limit (5 registrations/hour became 2).
+        private final String namespace;
 
-        public RedisRateLimitService(StringRedisTemplate redisTemplate, RateLimitProperties properties) {
+        public RedisRateLimitService(StringRedisTemplate redisTemplate, RateLimitProperties properties,
+                                     String namespace) {
             this.redisTemplate = redisTemplate;
             this.properties = properties;
+            this.namespace = namespace;
         }
 
         /**
@@ -103,7 +111,7 @@ public class RedisRateLimitConfig {
          * Returns remaining tokens or -1 if rate limited.
          */
         public RateLimitResult tryConsume(String key, int limit, Duration window) {
-            String redisKey = "ratelimit:" + key;
+            String redisKey = "ratelimit:" + namespace + ":" + key;
             long now = System.currentTimeMillis();
             long windowStart = now - window.toMillis();
 
