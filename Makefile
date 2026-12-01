@@ -2,6 +2,14 @@ DEV_COMPOSE_FILE=docker-compose.dev.yml
 PROD_COMPOSE_FILE=docker-compose.yml
 ENV_FILE=stack.env
 
+# The Maven wrapper differs per OS; mvnw.cmd only runs on Windows.
+ifeq ($(OS),Windows_NT)
+MVN=.\mvnw.cmd
+else
+MVN=./mvnw
+endif
+REDIS_CONTAINER=redis
+
 
 help:
 	@echo " ____  _____ __ __ _____ _____ _____ _____ _____     "
@@ -71,23 +79,23 @@ test:
 	@echo "                     |__|               by AgentP    "
 	@echo ""
 	@echo "Running unit tests for all modules..."
-	.\mvnw.cmd test --batch-mode -DfailIfNoTests=false
+	$(MVN) test --batch-mode -DfailIfNoTests=false
 
 test-unit:
 	@echo "Running unit tests only..."
-	.\mvnw.cmd test -Dtest="**/*Test" --batch-mode
+	$(MVN) test -Dtest="**/*Test" --batch-mode
 
 test-integration:
 	@echo "Running integration tests only..."
-	.\mvnw.cmd test -Dtest="**/*IT" --batch-mode
+	$(MVN) test -Dtest="**/*IT" --batch-mode
 
 test-coverage:
 	@echo "Running tests with coverage report..."
-	.\mvnw.cmd test jacoco:report --batch-mode
+	$(MVN) test jacoco:report --batch-mode
 
 test-service:
 	@echo "Running tests for specific service: $(SERVICE)"
-	.\mvnw.cmd test -pl $(SERVICE) -am --batch-mode
+	$(MVN) test -pl $(SERVICE) -am --batch-mode
 
 clean:
 	@echo "Cleaning up Docker resources..."
@@ -96,11 +104,11 @@ clean:
 
 reset-ratelimit:
 	@echo "Resetting all rate limits in Redis..."
-	docker exec redis_container redis-cli KEYS "ratelimit:*" | xargs -I {} docker exec redis_container redis-cli DEL {}
+	docker exec $(REDIS_CONTAINER) redis-cli KEYS "ratelimit:*" | xargs -I {} docker exec $(REDIS_CONTAINER) redis-cli DEL {}
 	@echo "Rate limits cleared!"
 
 redis-cli:
 	@echo "Opening Redis CLI..."
-	docker exec -it redis_container redis-cli
+	docker exec -it $(REDIS_CONTAINER) redis-cli
 
 .PHONY: help dev prod down build logs test test-unit test-integration test-coverage test-service clean reset-ratelimit redis-cli
