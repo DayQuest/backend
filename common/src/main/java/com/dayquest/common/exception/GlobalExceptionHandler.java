@@ -11,6 +11,7 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -81,6 +82,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleMissingRequestHeaderException(MissingRequestHeaderException ex, WebRequest request) {
         logger.warn("Missing header: {} - Path: {}", ex.getHeaderName(), request.getDescription(false));
         return buildErrorResponse(HttpStatus.BAD_REQUEST, "Missing required header: " + ex.getHeaderName());
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, Object>> handleResponseStatusException(ResponseStatusException ex, WebRequest request) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        HttpStatus effectiveStatus = status != null ? status : HttpStatus.INTERNAL_SERVER_ERROR;
+        logger.warn("Request failed with {}: {} - Path: {}", effectiveStatus.value(), ex.getReason(), request.getDescription(false));
+        return buildErrorResponse(effectiveStatus, ex.getReason() != null ? ex.getReason() : effectiveStatus.getReasonPhrase());
     }
 
     @ExceptionHandler(Exception.class)

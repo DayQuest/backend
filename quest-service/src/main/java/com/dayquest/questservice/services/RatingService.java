@@ -42,16 +42,22 @@ public class RatingService {
     /**
      * Get all quest IDs liked by user
      */
-    @Cacheable(value = "userLikedQuests", key = "#userId")
+    @Cacheable(value = "userLikedQuests", key = "#userId != null ? #userId.toString() : 'guest'")
     public Set<UUID> getLikedQuestIds(UUID userId) {
+        if (userId == null) {
+            return Set.of();
+        }
         return new HashSet<>(questRatingRepository.findLikedQuestIdsByUserId(userId));
     }
 
     /**
      * Get all quest IDs disliked by user
      */
-    @Cacheable(value = "userDislikedQuests", key = "#userId")
+    @Cacheable(value = "userDislikedQuests", key = "#userId != null ? #userId.toString() : 'guest'")
     public Set<UUID> getDislikedQuestIds(UUID userId) {
+        if (userId == null) {
+            return Set.of();
+        }
         return new HashSet<>(questRatingRepository.findDislikedQuestIdsByUserId(userId));
     }
 

@@ -5,8 +5,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.filter.CommonsRequestLoggingFilter;
 
 /**
- * Configuration for logging all HTTP requests.
- * Logs request details including URI, query string, client info, headers, and payload.
+ * Configuration for logging HTTP requests.
+ *
+ * <p>Only the method, URI and client info are logged. Payloads, headers and query
+ * strings are deliberately excluded: they carry passwords (login/register/reset),
+ * bearer tokens ({@code Authorization}) and one-time tokens in verify/reset links.
  */
 @Configuration
 public class RequestLoggingConfig {
@@ -15,10 +18,9 @@ public class RequestLoggingConfig {
     public CommonsRequestLoggingFilter requestLoggingFilter() {
         CommonsRequestLoggingFilter filter = new CommonsRequestLoggingFilter();
 
-        filter.setIncludeQueryString(true);
-        filter.setIncludePayload(true);
-        filter.setMaxPayloadLength(10000);
-        filter.setIncludeHeaders(true);
+        filter.setIncludeQueryString(false);
+        filter.setIncludePayload(false);
+        filter.setIncludeHeaders(false);
         filter.setIncludeClientInfo(true);
         filter.setBeforeMessagePrefix("==> REQUEST: ");
         filter.setAfterMessagePrefix("==> REQUEST COMPLETE: ");
@@ -26,4 +28,3 @@ public class RequestLoggingConfig {
         return filter;
     }
 }
-

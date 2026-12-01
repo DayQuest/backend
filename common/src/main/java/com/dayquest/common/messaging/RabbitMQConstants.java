@@ -12,6 +12,7 @@ public final class RabbitMQConstants {
     // Exchange names
     public static final String NOTIFICATION_EXCHANGE = "notification.exchange";
     public static final String USER_EXCHANGE = "user.exchange";
+    public static final String VIDEO_EXCHANGE = "video.exchange";
     public static final String DLX_EXCHANGE = "dlx.exchange";
 
     // Dead Letter Queue
@@ -22,9 +23,15 @@ public final class RabbitMQConstants {
     public static final String USER_DELETED_VIDEO_QUEUE = "user.deleted.video.queue.v2";
     public static final String USER_DELETED_QUEST_QUEUE = "user.deleted.quest.queue.v2";
     public static final String USER_DELETED_SOCIAL_QUEUE = "user.deleted.social.queue.v2";
+    public static final String VIDEO_HASHTAGS_SOCIAL_QUEUE = "video.hashtags.social.queue.v2";
 
     // Routing keys
     public static final String EMAIL_ROUTING_KEY = "email.send";
     public static final String USER_DELETED_ROUTING_KEY = "user.deleted";
+    public static final String VIDEO_HASHTAGS_ROUTING_KEY = "video.hashtags";
+
+    // Automatic moderation (bans, report threshold) -> video-service
+    public static final String MODERATION_VIDEO_QUEUE = "moderation.video.queue.v1";
+    public static final String MODERATION_ROUTING_KEY = "moderation.content";
 }
 

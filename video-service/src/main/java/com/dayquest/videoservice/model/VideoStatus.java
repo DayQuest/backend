@@ -5,6 +5,8 @@ public enum VideoStatus {
     ACTIVE,
     DELETED,
     BLOCKED,
-    UNDER_REVIEW
+    UNDER_REVIEW,
+    /** Set by the CDN worker when a transcode can't be done; shown only to the uploader. */
+    FAILED
 }
 

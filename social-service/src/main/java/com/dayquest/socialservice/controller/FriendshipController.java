@@ -3,6 +3,7 @@ package com.dayquest.socialservice.controller;
 import com.dayquest.socialservice.dto.FriendshipDTO;
 import com.dayquest.socialservice.model.Friendship;
 import com.dayquest.socialservice.service.FriendshipService;
+import com.dayquest.socialservice.service.UserBlockService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Page;
@@ -22,14 +23,17 @@ import java.util.UUID;
 public class FriendshipController {
 
     private final FriendshipService friendshipService;
+    private final UserBlockService userBlockService;
 
-    public FriendshipController(FriendshipService friendshipService) {
+    public FriendshipController(FriendshipService friendshipService,
+                                UserBlockService userBlockService) {
         this.friendshipService = friendshipService;
+        this.userBlockService = userBlockService;
     }
 
     @PostMapping("/request/{friendUuid}")
     @Operation(summary = "Send a friend request")
-    public ResponseEntity<FriendshipDTO> sendFriendRequest(
+    public ResponseEntity<?> sendFriendRequest(
             @PathVariable UUID friendUuid,
             @RequestHeader("X-User-Id") String userIdHeader) {
 
@@ -37,6 +41,11 @@ public class FriendshipController {
 
         if (userUuid.equals(friendUuid)) {
             return ResponseEntity.badRequest().build();
+        }
+
+        if (userBlockService.isBlockedEitherWay(userUuid, friendUuid)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Cannot send a friend request to a blocked user"));
         }
 
         Friendship friendship = friendshipService.sendFriendRequest(userUuid, friendUuid);
@@ -92,17 +101,6 @@ public class FriendshipController {
         }
 
         return ResponseEntity.ok(Map.of("message", "Friend removed"));
-    }
-
-    @PostMapping("/block/{blockedUuid}")
-    @Operation(summary = "Block a user")
-    public ResponseEntity<?> blockUser(
-            @PathVariable UUID blockedUuid,
-            @RequestHeader("X-User-Id") String userIdHeader) {
-
-        UUID userUuid = UUID.fromString(userIdHeader);
-        friendshipService.blockUser(userUuid, blockedUuid);
-        return ResponseEntity.ok(Map.of("message", "User blocked"));
     }
 
     @GetMapping

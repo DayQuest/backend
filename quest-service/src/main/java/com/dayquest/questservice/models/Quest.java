@@ -16,6 +16,7 @@ public class Quest {
     private UUID uuid;
     private UUID creatorUuid;
     private String title;
+    @Column(length = 1000)
     private String description;
     private int likes;
     private int dislikes;
@@ -26,4 +27,11 @@ public class Quest {
     private boolean active;
     private boolean deleted;
     private LocalDateTime deletedAt;
+
+    @PrePersist
+    void onCreate() {
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
+        }
+    }
 }

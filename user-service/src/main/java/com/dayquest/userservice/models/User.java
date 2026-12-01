@@ -1,6 +1,7 @@
 package com.dayquest.userservice.models;
 
 import com.dayquest.userservice.enums.Punishments;
+import com.dayquest.userservice.enums.TwoFactorMethod;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -104,6 +105,73 @@ public class User implements UserDetails {
     private String profilePictureUrl;
 
     private String adminComment;
+
+    @Column(name = "two_factor_enabled", nullable = false)
+    @Builder.Default
+    private boolean twoFactorEnabled = false;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "two_factor_method", nullable = false, length = 16)
+    @Builder.Default
+    private TwoFactorMethod twoFactorMethod = TwoFactorMethod.NONE;
+
+    @Column(name = "two_factor_secret", length = 512)
+    private String twoFactorSecret;
+
+    @Column(name = "terms_version", length = 32)
+    private String termsVersion;
+
+    @Column(name = "terms_accepted_at")
+    private LocalDateTime termsAcceptedAt;
+
+    @Column(name = "terms_accepted_ip", length = 64)
+    private String termsAcceptedIp;
+
+    @Column(name = "punishment_updated_at")
+    private LocalDateTime punishmentUpdatedAt;
+
+    @Column(name = "punishment_updated_by")
+    private UUID punishmentUpdatedBy;
+
+    public LocalDateTime getPunishmentUpdatedAt() {
+        return punishmentUpdatedAt;
+    }
+
+    public void setPunishmentUpdatedAt(LocalDateTime punishmentUpdatedAt) {
+        this.punishmentUpdatedAt = punishmentUpdatedAt;
+    }
+
+    public UUID getPunishmentUpdatedBy() {
+        return punishmentUpdatedBy;
+    }
+
+    public void setPunishmentUpdatedBy(UUID punishmentUpdatedBy) {
+        this.punishmentUpdatedBy = punishmentUpdatedBy;
+    }
+
+    public String getTermsVersion() {
+        return termsVersion;
+    }
+
+    public void setTermsVersion(String termsVersion) {
+        this.termsVersion = termsVersion;
+    }
+
+    public LocalDateTime getTermsAcceptedAt() {
+        return termsAcceptedAt;
+    }
+
+    public void setTermsAcceptedAt(LocalDateTime termsAcceptedAt) {
+        this.termsAcceptedAt = termsAcceptedAt;
+    }
+
+    public String getTermsAcceptedIp() {
+        return termsAcceptedIp;
+    }
+
+    public void setTermsAcceptedIp(String termsAcceptedIp) {
+        this.termsAcceptedIp = termsAcceptedIp;
+    }
 
     public String getProfilePictureUrl() {
         return profilePictureUrl;
@@ -305,5 +373,29 @@ public class User implements UserDetails {
 
     public void setPasswordResetTokenExpiry(LocalDateTime passwordResetTokenExpiry) {
         this.passwordResetTokenExpiry = passwordResetTokenExpiry;
+    }
+
+    public boolean isTwoFactorEnabled() {
+        return twoFactorEnabled;
+    }
+
+    public void setTwoFactorEnabled(boolean twoFactorEnabled) {
+        this.twoFactorEnabled = twoFactorEnabled;
+    }
+
+    public TwoFactorMethod getTwoFactorMethod() {
+        return twoFactorMethod != null ? twoFactorMethod : TwoFactorMethod.NONE;
+    }
+
+    public void setTwoFactorMethod(TwoFactorMethod twoFactorMethod) {
+        this.twoFactorMethod = twoFactorMethod != null ? twoFactorMethod : TwoFactorMethod.NONE;
+    }
+
+    public String getTwoFactorSecret() {
+        return twoFactorSecret;
+    }
+
+    public void setTwoFactorSecret(String twoFactorSecret) {
+        this.twoFactorSecret = twoFactorSecret;
     }
 }

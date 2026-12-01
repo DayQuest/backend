@@ -34,7 +34,7 @@ public class Report {
     @Column(length = 2000)
     private String description;
 
-    @Column(nullable = false)
+    @Column(nullable = true)
     private UUID entityId;
 
     @Column(nullable = false)
@@ -60,6 +60,9 @@ public class Report {
     private UUID resolvedByUuid;
 
     private String modMessage;
+
+    @Column(length = 255)
+    private String actionTaken;
 
     // Getters and Setters
 

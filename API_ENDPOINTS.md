@@ -71,6 +71,12 @@ Authorization: Bearer <access_token>
 | `POST` | `/auth/reset-password` | Reset password with token | Public |
 | `GET` | `/auth/reset-password` | Password reset form (HTML) | Public |
 | `POST` | `/auth/token/validate` | Validate a JWT token | Public/Internal |
+| `GET` | `/auth/terms/current` | Current Terms version + whether acceptance is required | Public |
+| `GET` | `/auth/terms/status` | Caller's acceptance status (re-acceptance prompt) | Bearer |
+| `POST` | `/auth/terms/accept` | Record versioned Terms/Privacy acceptance | Bearer |
+| `GET` | `/auth/sessions` | List active sessions for the current user | Bearer |
+| `DELETE` | `/auth/sessions/{id}` | Revoke a specific session family | Bearer |
+| `POST` | `/auth/sessions/revoke-all` | Revoke all sessions (optional `?keepCurrent=true`) | Bearer |
 
 ### User Service (`/users/**`)
 
@@ -91,6 +97,10 @@ Authorization: Bearer <access_token>
 | `GET` | `/users/{uuid}/following` | Get following list | Bearer |
 | `GET` | `/users/{uuid}/badges` | Get user's badges | Bearer |
 | `GET` | `/users/rerolls` | Get remaining quest rerolls today | Bearer |
+| `PUT` | `/users/{uuid}/punishment` | Warn/ban/unban a user (audited) | Admin (`ROLE_ADMIN`) |
+| `GET` | `/users/{uuid}/moderation` | Get punishment, 2FA status + moderator note | Admin (`ROLE_ADMIN`) |
+| `POST` | `/users/{uuid}/2fa/reset` | Reset a user's 2FA, clear recovery codes & revoke sessions | Admin (`ROLE_ADMIN`) |
+| `GET` | `/users/me/export` | Export authenticated user's personal data (GDPR JSON) | Bearer |
 
 ### Quest Service (`/quests/**`)
 
@@ -116,11 +126,14 @@ Authorization: Bearer <access_token>
 |---|---|---|---|
 | `POST` | `/videos/upload` | Upload a video (multipart, max 500MB) | Bearer |
 | `GET` | `/videos` | Get videos (filters: userUuid, questUuid, page, size, sort) | Bearer |
+| `GET` | `/videos/mine` | Get all videos owned by the caller (all statuses) | Bearer |
 | `GET` | `/videos/{uuid}` | Get video by UUID | Bearer |
 | `POST` | `/videos/next` | Get next video for feed algorithm | Bearer |
 | `POST` | `/videos/{uuid}/vote?isUpvote=true\|false` | Vote on a video | Bearer |
 | `POST` | `/videos/{uuid}/view` | Mark video as viewed | Bearer |
-| `DELETE` | `/videos/{uuid}` | Delete a video (owner only) | Bearer |
+| `DELETE` | `/videos/{uuid}` | Delete a video (owner or admin) | Bearer / Admin |
+| `POST` | `/videos/{uuid}/hide` | Hide a video for moderation (`UNDER_REVIEW`) | Admin (`ROLE_ADMIN`) |
+| `POST` | `/videos/{uuid}/unhide` | Restore a hidden video to `ACTIVE` | Admin (`ROLE_ADMIN`) |
 
 ### Social Service
 
@@ -130,8 +143,10 @@ Authorization: Bearer <access_token>
 |---|---|---|---|
 | `POST` | `/comments` | Create a comment | Bearer |
 | `GET` | `/comments/{id}` | Get comment by ID | Bearer |
+| `GET` | `/comments/mine` | Get all active comments authored by the caller | Bearer |
 | `PUT` | `/comments/{id}` | Update a comment (own only) | Bearer |
 | `DELETE` | `/comments/{id}` | Delete a comment (own only) | Bearer |
+| `POST` | `/comments/{id}/moderate` | Remove a comment as moderator (audited) | Admin (`ROLE_ADMIN`) |
 | `GET` | `/comments/video/{videoId}` | Get comments for a video | Bearer |
 | `GET` | `/comments/quest/{questId}` | Get comments for a quest | Bearer |
 | `GET` | `/comments/count/video/{videoId}` | Get comment count for a video | Bearer |
@@ -145,7 +160,11 @@ Authorization: Bearer <access_token>
 | `POST` | `/friends/{friendshipId}/accept` | Accept a friend request | Bearer |
 | `POST` | `/friends/{friendshipId}/decline` | Decline a friend request | Bearer |
 | `DELETE` | `/friends/{friendUuid}` | Remove a friend | Bearer |
-| `POST` | `/friends/block/{blockedUuid}` | Block a user | Bearer |
+| `POST` | `/friends/block/{blockedUuid}` | Block a user (removes friendship/request) | Bearer |
+| `DELETE` | `/friends/block/{blockedUuid}` | Unblock a user | Bearer |
+| `GET` | `/friends/blocked` | List users blocked by the caller (paginated) | Bearer |
+| `GET` | `/friends/blocked/ids` | All hidden user UUIDs (blocked + blocked-by; internal) | Bearer |
+| `GET` | `/friends/block/status/{otherUserUuid}` | Block status in both directions | Bearer |
 | `GET` | `/friends` | Get friends list (paginated) | Bearer |
 | `GET` | `/friends/pending` | Get pending requests (paginated) | Bearer |
 | `GET` | `/friends/status/{otherUserUuid}` | Get friendship status | Bearer |
@@ -188,10 +207,20 @@ Authorization: Bearer <access_token>
 | Method | Path | Description | Auth |
 |---|---|---|---|
 | `POST` | `/reports` | Submit a content report | Bearer |
+| `GET` | `/reports/mine` | Get reports submitted by the caller | Bearer |
 | `GET` | `/reports/{id}` | Get report by ID | Admin |
 | `GET` | `/reports` | Get all reports (filtered) | Admin |
-| `POST` | `/reports/{id}/resolve` | Resolve a report | Admin |
+| `POST` | `/reports/{id}/resolve` | Resolve a report (status, note, `actionTaken`) | Admin |
 | `GET` | `/reports/count/open` | Get open report count | Admin |
+
+#### Legals (`/legals/**`)
+
+| Method | Path | Description | Auth |
+|---|---|---|---|
+| `GET` | `/legals/agb?lang=de\|en` | Terms of Service (AGB) in Markdown | Public |
+| `GET` | `/legals/datenschutz?lang=de\|en` | Privacy Policy (Datenschutz) in Markdown | Public |
+| `GET` | `/legals/imprint?lang=de\|en` | Imprint (Impressum; also `/legals/impressum`) | Public |
+| `GET` | `/legals/info` | Supported legal documents, languages, and terms version | Public |
 
 ### Notification Service (Internal)
 

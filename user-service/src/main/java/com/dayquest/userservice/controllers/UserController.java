@@ -9,9 +9,14 @@ import com.dayquest.userservice.models.User;
 import com.dayquest.userservice.repositories.BadgeRepository;
 import com.dayquest.userservice.repositories.UserRepository;
 import com.dayquest.userservice.services.FollowService;
+import com.dayquest.userservice.services.ModerationService;
 import com.dayquest.userservice.services.ProfilePictureService;
+import com.dayquest.userservice.services.TwoFactorService;
+import com.dayquest.userservice.services.UserDataExportService;
 import com.dayquest.userservice.services.UserService;
+import com.dayquest.userservice.services.UserSessionService;
 import com.dayquest.userservice.utils.ImageUtil;
+import org.springframework.beans.factory.annotation.Autowired;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -63,11 +68,26 @@ public class UserController {
     private final FollowService followService;
     private final RabbitTemplate rabbitTemplate;
     private final ProfilePictureService profilePictureService;
+    private final ModerationService moderationService;
+    private final UserSessionService userSessionService;
+    private final TwoFactorService twoFactorService;
+    private final UserDataExportService userDataExportService;
 
     public UserController(JwtService jwtService, UserRepository userRepository, BCryptPasswordEncoder passwordEncoder,
                           UserService userService, ImageUtil imageUtil, BadgeRepository badgeRepository,
                           FollowService followService, RabbitTemplate rabbitTemplate,
-                          ProfilePictureService profilePictureService) {
+                          ProfilePictureService profilePictureService, ModerationService moderationService) {
+        this(jwtService, userRepository, passwordEncoder, userService, imageUtil, badgeRepository,
+                followService, rabbitTemplate, profilePictureService, moderationService, null, null, null);
+    }
+
+    @Autowired
+    public UserController(JwtService jwtService, UserRepository userRepository, BCryptPasswordEncoder passwordEncoder,
+                          UserService userService, ImageUtil imageUtil, BadgeRepository badgeRepository,
+                          FollowService followService, RabbitTemplate rabbitTemplate,
+                          ProfilePictureService profilePictureService, ModerationService moderationService,
+                          UserSessionService userSessionService, TwoFactorService twoFactorService,
+                          UserDataExportService userDataExportService) {
         this.jwtService = jwtService;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -77,6 +97,10 @@ public class UserController {
         this.followService = followService;
         this.rabbitTemplate = rabbitTemplate;
         this.profilePictureService = profilePictureService;
+        this.moderationService = moderationService;
+        this.userSessionService = userSessionService;
+        this.twoFactorService = twoFactorService;
+        this.userDataExportService = userDataExportService;
     }
 
     @DeleteMapping({"", "/"})
@@ -107,8 +131,49 @@ public class UserController {
             logger.error("Failed to publish UserDeletedEvent for user: {} - {}", userId, e.getMessage());
         }
 
+        if (profilePictureService != null && profilePictureService.isMinioAvailable()) {
+            try {
+                profilePictureService.deleteProfilePicture(userId).join();
+            } catch (Exception e) {
+                logger.warn("Failed to delete profile picture in MinIO for deleted user {}: {}", userId, e.getMessage());
+            }
+        }
         userRepository.delete(user);
         return CompletableFuture.completedFuture(ResponseEntity.ok("User deleted successfully"));
+    }
+
+    @GetMapping("/me/export")
+    @Operation(summary = "Export authenticated user's personal data (GDPR)")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "JSON export returned"),
+            @ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @ApiResponse(responseCode = "404", description = "User not found")
+    })
+    public ResponseEntity<?> exportMyData(
+            @RequestHeader(value = "X-User-Id", required = false) UUID userIdHeader,
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        UUID userId = userIdHeader;
+        if (userId == null && authHeader != null && authHeader.startsWith("Bearer ")) {
+            try {
+                userId = jwtService.extractUserId(authHeader.substring(7));
+            } catch (Exception ignored) {
+                userId = null;
+            }
+        }
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        if (userDataExportService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "Data export service unavailable"));
+        }
+        return userDataExportService.exportUserData(userId)
+                .<ResponseEntity<?>>map(data -> ResponseEntity.ok()
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"dayquest-data-export.json\"")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(data))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("error", "User not found")));
     }
 
     @GetMapping("/{uuid}")
@@ -141,13 +206,22 @@ public class UserController {
     })
     public CompletableFuture<ResponseEntity<ProfileDTO>> getUserByUsername(
             @Parameter(description = "Username to look up", required = true) @PathVariable String username,
-            @RequestHeader("Authorization") String token) {
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestHeader(value = "X-User-Id", required = false) UUID userIdHeader) {
         User userWithVideos = userRepository.findByUsername(username);
-        Optional<User> user = userRepository.findById(jwtService.extractUserId(token.substring(7)));
         if (userWithVideos == null) {
             return CompletableFuture.completedFuture(ResponseEntity.notFound().build());
         }
-        return CompletableFuture.completedFuture(ResponseEntity.ok(userService.createProfileDTO(userWithVideos, user.get()).join()));
+        UUID requesterId = userIdHeader;
+        if (requesterId == null && token != null && token.startsWith("Bearer ")) {
+            try {
+                requesterId = jwtService.extractUserId(token.substring(7));
+            } catch (Exception ignored) {
+                requesterId = null;
+            }
+        }
+        User requester = requesterId != null ? userRepository.findById(requesterId).orElse(null) : null;
+        return CompletableFuture.completedFuture(ResponseEntity.ok(userService.createProfileDTO(userWithVideos, requester).join()));
     }
 
     @GetMapping("/search")
@@ -274,7 +348,8 @@ public class UserController {
     })
     public CompletableFuture<ResponseEntity<String>> updatePassword(@RequestBody @Valid UpdatePasswordDTO updatePasswordDTO,
                                                                     @RequestHeader("Authorization") String token) {
-        Optional<User> userOptional = userRepository.findById(jwtService.extractUserId(token.substring(7)));
+        String rawToken = token.substring(7);
+        Optional<User> userOptional = userRepository.findById(jwtService.extractUserId(rawToken));
         if (userOptional.isEmpty()) {
             return CompletableFuture.completedFuture(ResponseEntity.status(HttpStatus.NOT_FOUND).body("User not found"));
         }
@@ -284,6 +359,9 @@ public class UserController {
         }
         user.setPassword(passwordEncoder.encode(updatePasswordDTO.getNewPassword()));
         userRepository.save(user);
+        if (userSessionService != null) {
+            userSessionService.revokeAllSessions(user.getUuid(), jwtService.extractSessionId(rawToken));
+        }
         return CompletableFuture.completedFuture(ResponseEntity.ok("Password updated successfully"));
     }
 
@@ -340,6 +418,86 @@ public class UserController {
             return user.getLastReroll() == null || user.getLastReroll().plusDays(1).isBefore(LocalDateTime.now())
                     ? ResponseEntity.ok(3) : ResponseEntity.ok(user.getLeftRerolls());
         });
+    }
+
+    @PutMapping("/{uuid}/punishment")
+    @Async
+    @Operation(summary = "Set a user's punishment (admin)",
+            description = "Applies WARNING, SHADOWED, TEMP_BANNED, BANNED or NONE and records the moderator, timestamp and note.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Punishment updated"),
+            @ApiResponse(responseCode = "400", description = "Cannot moderate yourself"),
+            @ApiResponse(responseCode = "403", description = "Caller is not an admin"),
+            @ApiResponse(responseCode = "404", description = "User not found")
+    })
+    public CompletableFuture<ResponseEntity<?>> updatePunishment(
+            @Parameter(description = "UUID of the user to moderate", required = true) @PathVariable UUID uuid,
+            @Valid @RequestBody ModerationRequest request,
+            @RequestHeader("X-User-Id") UUID adminUuid,
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String roles) {
+        if (!roles.contains("ROLE_ADMIN")) {
+            return CompletableFuture.completedFuture(
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin role required")));
+        }
+        if (uuid.equals(adminUuid)) {
+            return CompletableFuture.completedFuture(
+                    ResponseEntity.badRequest().body(Map.of("error", "Cannot moderate your own account")));
+        }
+        return CompletableFuture.completedFuture(
+                moderationService.updatePunishment(uuid, request.getPunishment(), request.getComment(), adminUuid)
+                        .<ResponseEntity<?>>map(ResponseEntity::ok)
+                        .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                                .body(Map.of("error", "User not found"))));
+    }
+
+    @GetMapping("/{uuid}/moderation")
+    @Async
+    @Operation(summary = "Get a user's moderation status (admin)")
+    public CompletableFuture<ResponseEntity<?>> getModerationStatus(
+            @PathVariable UUID uuid,
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String roles) {
+        if (!roles.contains("ROLE_ADMIN")) {
+            return CompletableFuture.completedFuture(
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin role required")));
+        }
+        return CompletableFuture.completedFuture(
+                moderationService.getStatus(uuid)
+                        .<ResponseEntity<?>>map(ResponseEntity::ok)
+                        .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                                .body(Map.of("error", "User not found"))));
+    }
+
+    @PostMapping("/{uuid}/2fa/reset")
+    @Async
+    @Operation(summary = "Reset a user's 2FA (admin)", description = "Disables 2FA, clears recovery codes/challenges, revokes active sessions, and records an audit trail.")
+    public CompletableFuture<ResponseEntity<?>> adminResetTwoFactor(
+            @PathVariable UUID uuid,
+            @RequestBody(required = false) Map<String, String> body,
+            @RequestHeader(value = "X-User-Id", required = false) UUID adminUuidHeader,
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String roles,
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (!roles.contains("ROLE_ADMIN")) {
+            return CompletableFuture.completedFuture(
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin role required")));
+        }
+        UUID adminUuid = adminUuidHeader;
+        if (adminUuid == null && authHeader != null && authHeader.startsWith("Bearer ")) {
+            try {
+                adminUuid = jwtService.extractUserId(authHeader.substring(7));
+            } catch (Exception ignored) {
+                adminUuid = null;
+            }
+        }
+        if (twoFactorService == null) {
+            return CompletableFuture.completedFuture(
+                    ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "2FA service unavailable")));
+        }
+        String reason = body != null ? body.get("reason") : null;
+        return CompletableFuture.completedFuture(
+                twoFactorService.adminResetTwoFactor(uuid, adminUuid, reason)
+                        .<ResponseEntity<?>>map(ResponseEntity::ok)
+                        .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                                .body(Map.of("error", "User not found"))));
     }
 
     // Admin endpoint — planned for migration to dedicated admin-service
@@ -444,6 +602,15 @@ public class UserController {
         }
         List<FollowUserDTO> following = followService.getFollowedPage(uuid, page, size).join();
         return CompletableFuture.completedFuture(ResponseEntity.ok(following));
+    }
+
+    @GetMapping("/{uuid}/following/ids")
+    @Operation(summary = "Get followed user UUIDs (internal)", description = "Returns all user UUIDs that the given user follows.")
+    public ResponseEntity<List<UUID>> getFollowingIds(@PathVariable UUID uuid) {
+        if (!userRepository.existsById(uuid)) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(followService.getFollowedUserIds(uuid));
     }
 
     @PostMapping("/{uuid}/follow")

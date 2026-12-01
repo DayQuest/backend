@@ -3,6 +3,7 @@ package com.dayquest.videoservice.service;
 import com.dayquest.videoservice.model.Video;
 import com.dayquest.videoservice.model.VideoStatus;
 import com.dayquest.videoservice.model.ViewedVideo;
+import com.dayquest.videoservice.repository.VideoRatingRepository;
 import com.dayquest.videoservice.repository.VideoRepository;
 import com.dayquest.videoservice.repository.ViewedVideoRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +36,9 @@ class VideoServiceTest {
 
     @Mock
     private ViewedVideoRepository viewedVideoRepository;
+
+    @Mock
+    private VideoRatingRepository videoRatingRepository;
 
     @Mock
     private StorageService storageService;
@@ -147,6 +151,8 @@ class VideoServiceTest {
         verify(storageService).deleteVideo(testVideo.getFilePath());
         verify(storageService).deleteThumbnail(testVideo.getThumbnailPath());
         verify(videoRepository).save(testVideo);
+        verify(videoRatingRepository).deleteByVideoUuid(testVideoId);
+        verify(viewedVideoRepository).deleteByVideoUuid(testVideoId);
         assertEquals(VideoStatus.DELETED, testVideo.getStatus());
     }
 
@@ -175,6 +181,62 @@ class VideoServiceTest {
     }
 
     @Test
+    @DisplayName("Admin can delete a video they do not own")
+    void adminCanDeleteVideo() {
+        UUID moderatorId = UUID.randomUUID();
+        when(videoRepository.findById(testVideoId)).thenReturn(Optional.of(testVideo));
+        when(videoRepository.save(any(Video.class))).thenReturn(testVideo);
+
+        boolean result = videoService.deleteVideo(testVideoId, moderatorId, true);
+
+        assertTrue(result);
+        assertEquals(VideoStatus.DELETED, testVideo.getStatus());
+        assertTrue(testVideo.isDeleted());
+        assertEquals(moderatorId, testVideo.getModeratedByUuid());
+    }
+
+    @Test
+    @DisplayName("Hiding a video moves it to UNDER_REVIEW with audit data")
+    void hidesVideoForReview() {
+        UUID moderatorId = UUID.randomUUID();
+        when(videoRepository.findById(testVideoId)).thenReturn(Optional.of(testVideo));
+        when(videoRepository.save(any(Video.class))).thenReturn(testVideo);
+
+        Optional<Video> result = videoService.hideVideo(testVideoId, moderatorId, "Harassment");
+
+        assertTrue(result.isPresent());
+        assertEquals(VideoStatus.UNDER_REVIEW, testVideo.getStatus());
+        assertEquals(moderatorId, testVideo.getModeratedByUuid());
+        assertEquals("Harassment", testVideo.getModerationReason());
+        assertNotNull(testVideo.getModeratedAt());
+    }
+
+    @Test
+    @DisplayName("Unhiding a video restores ACTIVE")
+    void unhidesVideo() {
+        UUID moderatorId = UUID.randomUUID();
+        testVideo.setStatus(VideoStatus.UNDER_REVIEW);
+        when(videoRepository.findById(testVideoId)).thenReturn(Optional.of(testVideo));
+        when(videoRepository.save(any(Video.class))).thenReturn(testVideo);
+
+        Optional<Video> result = videoService.unhideVideo(testVideoId, moderatorId);
+
+        assertTrue(result.isPresent());
+        assertEquals(VideoStatus.ACTIVE, testVideo.getStatus());
+        assertEquals(moderatorId, testVideo.getModeratedByUuid());
+    }
+
+    @Test
+    @DisplayName("Deleted videos cannot be unhidden")
+    void cannotUnhideDeletedVideo() {
+        testVideo.setStatus(VideoStatus.DELETED);
+        when(videoRepository.findById(testVideoId)).thenReturn(Optional.of(testVideo));
+
+        assertTrue(videoService.unhideVideo(testVideoId, UUID.randomUUID()).isEmpty());
+        verify(videoRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("Should mark video as viewed")
     void shouldMarkVideoAsViewed() {
         when(viewedVideoRepository.existsByUserUuidAndVideoUuid(testUserId, testVideoId)).thenReturn(false);
@@ -198,13 +260,9 @@ class VideoServiceTest {
     @Test
     @DisplayName("Should increment view count")
     void shouldIncrementViewCount() {
-        int initialViews = testVideo.getViews();
-        when(videoRepository.save(any(Video.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
         videoService.incrementViews(testVideo);
 
-        assertEquals(initialViews + 1, testVideo.getViews());
-        verify(videoRepository).save(testVideo);
+        verify(videoRepository).incrementViews(testVideoId);
     }
 
     @Test
@@ -228,12 +286,12 @@ class VideoServiceTest {
                 .thenReturn(List.of(testVideo));
         when(viewedVideoRepository.existsByUserUuidAndVideoUuid(testUserId, testVideoId)).thenReturn(false);
         when(viewedVideoRepository.save(any(ViewedVideo.class))).thenReturn(new ViewedVideo(testUserId, testVideoId));
-        when(videoRepository.save(any(Video.class))).thenReturn(testVideo);
 
         Optional<Video> result = videoService.getNextVideo(testUserId);
 
         assertTrue(result.isPresent());
         assertEquals(testVideo, result.get());
+        verify(videoRepository).incrementViews(testVideoId);
     }
 
     @Test

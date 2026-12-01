@@ -5,6 +5,7 @@ import com.dayquest.socialservice.model.FriendshipStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -34,5 +35,9 @@ public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
     @Query("SELECT COUNT(f) FROM Friendship f WHERE " +
            "(f.userUuid = :userUuid OR f.friendUuid = :userUuid) AND f.status = 'ACCEPTED'")
     long countFriendsByUserUuid(@Param("userUuid") UUID userUuid);
+
+    @Modifying
+    @Query("DELETE FROM Friendship f WHERE f.userUuid = :userUuid OR f.friendUuid = :userUuid")
+    int deleteAllForUser(@Param("userUuid") UUID userUuid);
 }
 

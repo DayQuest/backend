@@ -4,6 +4,8 @@ import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -78,6 +80,19 @@ public class Video {
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    private UUID moderatedByUuid;
+
+    @Column(length = 500)
+    private String moderationReason;
+
+    private LocalDateTime moderatedAt;
+
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "video_hashtags", joinColumns = @JoinColumn(name = "video_uuid"))
+    @Column(name = "hashtag", length = 64)
+    @lombok.Builder.Default
+    private List<String> hashtags = new ArrayList<>();
 
     // Getters and Setters
 

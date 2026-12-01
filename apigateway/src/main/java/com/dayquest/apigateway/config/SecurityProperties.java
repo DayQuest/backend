@@ -14,7 +14,27 @@ public class SecurityProperties {
 
     private List<String> publicPaths = new ArrayList<>();
 
-    private static final List<String> DEFAULT_PUBLIC_PATHS = Arrays.asList(
+    private List<String> optionalAuthGetPaths = new ArrayList<>();
+
+    private List<String> protectedGetExclusions = new ArrayList<>(Arrays.asList(
+            "/videos/following",
+            "/videos/mine",
+            "/quests/daily",
+            "/quests/daily/**"
+    ));
+
+    private boolean includeDevPublicPaths = true;
+
+    private List<String> corsAllowedOriginPatterns = new ArrayList<>(Arrays.asList(
+            "https://dayquest.de",
+            "https://*.dayquest.de",
+            "https://www.dayquest.de",
+            "https://app.dayquest.de",
+            "http://localhost:*",
+            "http://127.0.0.1:*"
+    ));
+
+    private static final List<String> CORE_PUBLIC_PATHS = Arrays.asList(
             // Authentication endpoints
             "/auth/login",
             "/auth/register",
@@ -23,11 +43,40 @@ public class SecurityProperties {
             "/auth/resend-verification",
             "/auth/forgot-password",
             "/auth/reset-password",
+            "/auth/beta/is-valid",
+            "/auth/terms/current",
+            "/auth/2fa/verify",
+            "/auth/2fa/resend",
             // Public resources
             "/users/profilepicture/**",
-            // Gateway info
+            "/legals/**",
+            // Health probes
+            "/actuator/health",
+            "/actuator/health/**"
+    );
+
+    private static final List<String> DEFAULT_OPTIONAL_AUTH_GET_PATHS = Arrays.asList(
+            "/videos",
+            "/videos/*",
+            "/comments/video/**",
+            "/comments/quest/**",
+            "/comments/count/**",
+            "/users/profile/**",
+            "/users/*/badges",
+            "/quests",
+            "/quests/*",
+            "/quests/top",
+            "/quests/random",
+            "/quests/user/**",
+            "/badges",
+            "/badges/**",
+            "/streaks/leaderboard",
+            "/streaks/leaderboard/**"
+    );
+
+    private static final List<String> DEV_PUBLIC_PATHS = Arrays.asList(
+            // Gateway info & full actuator (dev only)
             "/gateway/**",
-            // Actuator
             "/actuator/**",
             // Swagger/OpenAPI
             "/v3/api-docs",
@@ -52,10 +101,21 @@ public class SecurityProperties {
 
     @PostConstruct
     public void init() {
-        // Merge defaults with any configured paths
-        for (String defaultPath : DEFAULT_PUBLIC_PATHS) {
+        for (String defaultPath : CORE_PUBLIC_PATHS) {
             if (!publicPaths.contains(defaultPath)) {
                 publicPaths.add(defaultPath);
+            }
+        }
+        for (String optionalGetPath : DEFAULT_OPTIONAL_AUTH_GET_PATHS) {
+            if (!optionalAuthGetPaths.contains(optionalGetPath)) {
+                optionalAuthGetPaths.add(optionalGetPath);
+            }
+        }
+        if (includeDevPublicPaths) {
+            for (String devPath : DEV_PUBLIC_PATHS) {
+                if (!publicPaths.contains(devPath)) {
+                    publicPaths.add(devPath);
+                }
             }
         }
     }
@@ -67,5 +127,36 @@ public class SecurityProperties {
     public void setPublicPaths(List<String> publicPaths) {
         this.publicPaths = new ArrayList<>(publicPaths);
     }
-}
 
+    public List<String> getOptionalAuthGetPaths() {
+        return optionalAuthGetPaths;
+    }
+
+    public void setOptionalAuthGetPaths(List<String> optionalAuthGetPaths) {
+        this.optionalAuthGetPaths = new ArrayList<>(optionalAuthGetPaths);
+    }
+
+    public List<String> getProtectedGetExclusions() {
+        return protectedGetExclusions;
+    }
+
+    public void setProtectedGetExclusions(List<String> protectedGetExclusions) {
+        this.protectedGetExclusions = new ArrayList<>(protectedGetExclusions);
+    }
+
+    public boolean isIncludeDevPublicPaths() {
+        return includeDevPublicPaths;
+    }
+
+    public void setIncludeDevPublicPaths(boolean includeDevPublicPaths) {
+        this.includeDevPublicPaths = includeDevPublicPaths;
+    }
+
+    public List<String> getCorsAllowedOriginPatterns() {
+        return corsAllowedOriginPatterns;
+    }
+
+    public void setCorsAllowedOriginPatterns(List<String> corsAllowedOriginPatterns) {
+        this.corsAllowedOriginPatterns = new ArrayList<>(corsAllowedOriginPatterns);
+    }
+}

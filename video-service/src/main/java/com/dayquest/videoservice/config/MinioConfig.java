@@ -26,6 +26,9 @@ public class MinioConfig {
     @Value("${minio.videoBucket}")
     private String videoBucket;
 
+    @Value("${minio.rawVideoBucket}")
+    private String rawVideoBucket;
+
     @Value("${minio.thumbnailBucket}")
     private String thumbnailBucket;
 
@@ -37,6 +40,7 @@ public class MinioConfig {
                 .build();
 
         initializeBucket(client, videoBucket);
+        initializeBucket(client, rawVideoBucket);
         initializeBucket(client, thumbnailBucket);
 
         return client;

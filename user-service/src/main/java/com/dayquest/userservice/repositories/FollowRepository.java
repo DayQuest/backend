@@ -10,6 +10,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
+import java.util.UUID;
+
 @Repository
 public interface FollowRepository extends JpaRepository<Follow, FollowId> {
     @Query("SELECT f.id FROM Follow f WHERE f.user = :user")
@@ -17,5 +20,8 @@ public interface FollowRepository extends JpaRepository<Follow, FollowId> {
 
     @Query("SELECT f.id FROM Follow f WHERE f.followed = :user")
     Page<FollowId> findFollowerIdsByUser(@Param("user") User user, Pageable pageable);
+
+    @Query("SELECT f.id.followedId FROM Follow f WHERE f.id.userId = :userId")
+    List<UUID> findFollowedUserIdsByUserId(@Param("userId") UUID userId);
 
 }

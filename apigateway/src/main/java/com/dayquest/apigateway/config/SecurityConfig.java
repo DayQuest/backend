@@ -2,6 +2,7 @@ package com.dayquest.apigateway.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -31,11 +32,25 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(auth -> auth
-                    .requestMatchers(securityProperties.getPublicPaths().toArray(new String[0])).permitAll()
-                    .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/webjars/**", "/swagger-resources/**", "/redoc").permitAll()
-                    .anyRequest().authenticated()
-                )
+                .authorizeHttpRequests(auth -> {
+                    if (!securityProperties.getProtectedGetExclusions().isEmpty()) {
+                        auth.requestMatchers(
+                                HttpMethod.GET,
+                                securityProperties.getProtectedGetExclusions().toArray(new String[0])
+                        ).authenticated();
+                    }
+                    auth.requestMatchers(securityProperties.getPublicPaths().toArray(new String[0])).permitAll();
+                    if (!securityProperties.getOptionalAuthGetPaths().isEmpty()) {
+                        auth.requestMatchers(
+                                HttpMethod.GET,
+                                securityProperties.getOptionalAuthGetPaths().toArray(new String[0])
+                        ).permitAll();
+                    }
+                    if (securityProperties.isIncludeDevPublicPaths()) {
+                        auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/webjars/**", "/swagger-resources/**", "/redoc").permitAll();
+                    }
+                    auth.anyRequest().authenticated();
+                })
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
@@ -44,16 +59,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        // Production: Restrict to known domains
-        // For development, you may temporarily use "*" but NEVER in production!
-        configuration.setAllowedOriginPatterns(Arrays.asList(
-            "https://dayquest.de",
-            "https://*.dayquest.de",
-            "https://www.dayquest.de",
-            "https://app.dayquest.de",
-            "http://localhost:*",  // Development only
-            "http://127.0.0.1:*"   // Development only
-        ));
+        configuration.setAllowedOriginPatterns(securityProperties.getCorsAllowedOriginPatterns());
         configuration.setAllowCredentials(true);
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Requested-With", "X-Request-ID"));

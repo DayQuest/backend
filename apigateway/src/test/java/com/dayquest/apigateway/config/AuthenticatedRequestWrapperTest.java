@@ -61,6 +61,41 @@ class AuthenticatedRequestWrapperTest {
     }
 
     @Test
+    @DisplayName("Should drop every client-supplied X-User-* header")
+    void shouldDropClientSuppliedIdentityHeaders() {
+        MockHttpServletRequest originalRequest = new MockHttpServletRequest();
+        originalRequest.addHeader("X-User-Id", "forged-id");
+        originalRequest.addHeader("X-User-Id", "second-forged-id");
+        originalRequest.addHeader("x-user-roles", "ROLE_ADMIN");
+        originalRequest.addHeader("X-User-Premium", "true");
+        originalRequest.addHeader("X-Username", "forged-name");
+        originalRequest.addHeader("X-Request-Id", "kept");
+        AuthenticatedRequestWrapper wrapper = new AuthenticatedRequestWrapper(originalRequest);
+
+        assertNull(wrapper.getHeader("X-Username"));
+        assertEquals("kept", wrapper.getHeader("X-Request-Id"));
+        assertNull(wrapper.getHeader("X-User-Id"));
+        assertFalse(wrapper.getHeaders("X-User-Id").hasMoreElements());
+        assertNull(wrapper.getHeader("X-User-Roles"));
+        assertNull(wrapper.getHeader("X-User-Premium"));
+        List<String> names = Collections.list(wrapper.getHeaderNames());
+        assertTrue(names.stream().noneMatch(n -> n.toLowerCase().startsWith("x-user-")));
+    }
+
+    @Test
+    @DisplayName("Gateway-set identity header replaces a forged one")
+    void gatewaySetHeaderReplacesForgedOne() {
+        MockHttpServletRequest originalRequest = new MockHttpServletRequest();
+        originalRequest.addHeader("X-User-Roles", "ROLE_ADMIN");
+        AuthenticatedRequestWrapper wrapper = new AuthenticatedRequestWrapper(originalRequest);
+
+        wrapper.setHeader("X-User-Roles", "ROLE_USER");
+
+        assertEquals("ROLE_USER", wrapper.getHeader("X-User-Roles"));
+        assertEquals(List.of("ROLE_USER"), Collections.list(wrapper.getHeaders("X-User-Roles")));
+    }
+
+    @Test
     @DisplayName("Should return custom header values")
     void shouldReturnCustomHeaderValues() {
         MockHttpServletRequest originalRequest = new MockHttpServletRequest();

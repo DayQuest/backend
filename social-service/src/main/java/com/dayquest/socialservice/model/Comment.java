@@ -80,6 +80,13 @@ public class Comment {
     private boolean deleted = false;
     private LocalDateTime deletedAt;
 
+    private UUID moderatedByUuid;
+
+    @Column(length = 500)
+    private String moderationReason;
+
+    private LocalDateTime moderatedAt;
+
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();

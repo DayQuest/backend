@@ -119,7 +119,7 @@ class CommentServiceTest {
     @DisplayName("Should get comments for entity")
     void shouldGetCommentsForEntity() {
         Page<Comment> commentPage = new PageImpl<>(List.of(testComment));
-        when(commentRepository.findByEntityIdAndEntityTypeAndParentCommentIsNull(
+        when(commentRepository.findByEntityIdAndEntityTypeAndParentCommentIsNullAndDeletedFalse(
                 eq(testEntityId), eq(CommentEntityType.VIDEO), any(Pageable.class)))
                 .thenReturn(commentPage);
 
@@ -169,12 +169,14 @@ class CommentServiceTest {
     @DisplayName("Should delete comment successfully")
     void shouldDeleteComment() {
         when(commentRepository.findById(testCommentId)).thenReturn(Optional.of(testComment));
-        doNothing().when(commentRepository).delete(testComment);
+        when(commentRepository.save(testComment)).thenReturn(testComment);
 
         boolean result = commentService.deleteComment(testCommentId, testUserId);
 
         assertTrue(result);
-        verify(commentRepository).delete(testComment);
+        assertTrue(testComment.isDeleted());
+        assertEquals("[deleted]", testComment.getContent());
+        verify(commentRepository).save(testComment);
     }
 
     @Test
@@ -186,7 +188,7 @@ class CommentServiceTest {
         boolean result = commentService.deleteComment(testCommentId, differentUserId);
 
         assertFalse(result);
-        verify(commentRepository, never()).delete(any());
+        verify(commentRepository, never()).save(any());
     }
 
     @Test
@@ -200,9 +202,36 @@ class CommentServiceTest {
     }
 
     @Test
+    @DisplayName("Moderator delete tombstones the comment with audit data")
+    void shouldModeratorDeleteComment() {
+        UUID moderatorId = UUID.randomUUID();
+        when(commentRepository.findById(testCommentId)).thenReturn(Optional.of(testComment));
+        when(commentRepository.save(testComment)).thenReturn(testComment);
+
+        boolean result = commentService.moderateDelete(testCommentId, moderatorId, "Harassment");
+
+        assertTrue(result);
+        assertTrue(testComment.isDeleted());
+        assertEquals("[removed by moderator]", testComment.getContent());
+        assertEquals(moderatorId, testComment.getModeratedByUuid());
+        assertEquals("Harassment", testComment.getModerationReason());
+        assertNotNull(testComment.getModeratedAt());
+        verify(commentRepository).save(testComment);
+    }
+
+    @Test
+    @DisplayName("Moderator delete returns false for missing comment")
+    void moderatorDeleteMissingComment() {
+        when(commentRepository.findById(testCommentId)).thenReturn(Optional.empty());
+
+        assertFalse(commentService.moderateDelete(testCommentId, UUID.randomUUID(), null));
+        verify(commentRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("Should get comment count")
     void shouldGetCommentCount() {
-        when(commentRepository.countByEntityIdAndEntityType(testEntityId, CommentEntityType.VIDEO))
+        when(commentRepository.countByEntityIdAndEntityTypeAndDeletedFalse(testEntityId, CommentEntityType.VIDEO))
                 .thenReturn(5L);
 
         long count = commentService.getCommentCount(testEntityId, CommentEntityType.VIDEO);

@@ -2,7 +2,9 @@ package com.dayquest.questservice.repositories;
 
 import com.dayquest.questservice.models.DailyQuestAssignment;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -28,6 +30,13 @@ public interface DailyQuestAssignmentRepository extends JpaRepository<DailyQuest
 
     @Query("SELECT COUNT(d) FROM DailyQuestAssignment d WHERE d.userId = :userId AND d.completed = true")
     long countCompletedByUser(@Param("userId") UUID userId);
+
+    /** Swap today's quest and spend one reroll, only if one is left. Returns rows updated (0 or 1). */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DailyQuestAssignment d SET d.questId = :questId, d.rerollsUsed = d.rerollsUsed + 1, "
+            + "d.updatedAt = CURRENT_TIMESTAMP WHERE d.id = :id AND d.rerollsUsed < d.maxRerolls")
+    int rerollTo(@Param("id") UUID id, @Param("questId") UUID questId);
 
     void deleteByUserIdAndAssignedDate(UUID userId, LocalDate assignedDate);
 

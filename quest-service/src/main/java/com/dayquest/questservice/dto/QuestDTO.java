@@ -24,4 +24,6 @@ public class QuestDTO {
     private LocalDateTime createdAt;
     private boolean liked;
     private boolean disliked;
+    /** false = community suggestion awaiting review; true = can be drawn as a daily quest. */
+    private boolean active;
 }

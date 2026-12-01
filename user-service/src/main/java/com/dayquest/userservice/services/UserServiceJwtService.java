@@ -6,6 +6,7 @@ import com.dayquest.userservice.repositories.UserRepository;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.UUID;
@@ -22,11 +23,15 @@ public class UserServiceJwtService extends com.dayquest.common.jwt.JwtService {
 
 
     public AuthTokenResponse generateTokenPair(User user) {
+        return generateTokenPair(user, null);
+    }
+
+    public AuthTokenResponse generateTokenPair(User user, UUID sessionId) {
         List<String> roles = user.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .collect(Collectors.toList());
 
-        String accessToken = generateAccessToken(user.getUuid(), user.getUsername(), roles);
+        String accessToken = generateAccessToken(user.getUuid(), user.getUsername(), roles, sessionId);
         String refreshToken = generateRefreshToken(user.getUuid());
 
         return new AuthTokenResponse(accessToken, refreshToken, getAccessTokenExpiration());
@@ -44,6 +49,7 @@ public class UserServiceJwtService extends com.dayquest.common.jwt.JwtService {
     /**
      * Refresh tokens using a valid refresh token.
      */
+    @Transactional(readOnly = true)
     public AuthTokenResponse refreshTokens(String refreshToken) {
         if (!isRefreshToken(refreshToken)) {
             throw new RuntimeException("Invalid refresh token type");

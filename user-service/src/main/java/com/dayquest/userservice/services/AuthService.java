@@ -42,30 +42,131 @@ public class AuthService {
     @Value("${app.base-url:https://apiv2.dayquest.de}")
     private String baseUrl;
 
+    /**
+     * Beta throttle: max new accounts per calendar day (Europe/Berlin), 0 = no cap.
+     * Change DAYQUEST_MAX_SIGNUPS_PER_DAY and restart user-service; no redeploy.
+     */
+    @Value("${dayquest.signup.max-per-day:0}")
+    private int maxSignupsPerDay = 0;
+
+    /** Thrown when today's signup cap is used up; the controller answers 503. */
+    public static class SignupsClosedException extends RuntimeException {
+        public SignupsClosedException() {
+            super("Registrations are full for today. Please try again tomorrow.");
+        }
+    }
+
+    boolean signupCapReached() {
+        if (maxSignupsPerDay <= 0) {
+            return false;
+        }
+        java.time.ZoneId berlin = java.time.ZoneId.of("Europe/Berlin");
+        // createdAt is written in the JVM's zone, so convert Berlin midnight into it.
+        LocalDateTime startOfDay = java.time.LocalDate.now(berlin).atStartOfDay(berlin)
+                .withZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime();
+        return userRepository.countByCreatedAtGreaterThanEqual(startOfDay) >= maxSignupsPerDay;
+    }
+
+    void setMaxSignupsPerDay(int maxSignupsPerDay) {
+        this.maxSignupsPerDay = maxSignupsPerDay;
+    }
+
+    @Value("${dayquest.terms.required:true}")
+    private boolean termsRequired = true;
+
+    @Value("${dayquest.terms.version:2026-11-30}")
+    private String currentTermsVersion = "2026-11-30";
+
+    @Autowired(required = false)
+    private BetaKeyService betaKeyService;
+
+    @Autowired(required = false)
+    private UserSessionService userSessionService;
+
+    @Autowired(required = false)
+    private LoginAttemptService loginAttemptService;
+
     public AuthService(UserRepository userRepository) {
         this.userRepository = userRepository;
     }
 
+    @Transactional
     public void register(String username, String email, String password) {
+        register(username, email, password, null);
+    }
+
+    @Transactional
+    public void register(String username, String email, String password, String betaKey) {
+        register(username, email, password, betaKey, null, null, null);
+    }
+
+    @Transactional
+    public void register(String username, String email, String password, String betaKey,
+                         Boolean acceptedTerms, String termsVersion, String acceptedIp) {
             if(!password.matches("^[\\x21-\\x7E]+$")){
                 throw new InvalidRequestException("Invalid password");
             }
-            if(userRepository.findByEmailIgnoreCase(email).isPresent() || userRepository.findByUsername(username.toLowerCase()) != null){
+            if (termsRequired && !Boolean.TRUE.equals(acceptedTerms)) {
+                throw new InvalidRequestException("Terms acceptance required");
+            }
+            if (Boolean.TRUE.equals(acceptedTerms)
+                    && termsVersion != null
+                    && !termsVersion.isBlank()
+                    && !termsVersion.equals(currentTermsVersion)) {
+                throw new InvalidRequestException("Terms version is outdated");
+            }
+            if(userRepository.findByEmailIgnoreCase(email).isPresent() || userRepository.existsByUsernameIgnoreCase(username)){
                 throw new UserAlreadyExistsException("User with this email or username already exists");
+            }
+            if (signupCapReached()) {
+                throw new SignupsClosedException();
             }
 
             User newUser = new User();
             newUser.setUsername(username);
             newUser.setEmail(email);
             newUser.setPassword(passwordEncoder.encode(password));
+            if (Boolean.TRUE.equals(acceptedTerms)) {
+                newUser.setTermsVersion(currentTermsVersion);
+                newUser.setTermsAcceptedAt(LocalDateTime.now());
+                newUser.setTermsAcceptedIp(acceptedIp);
+            }
             // Generate secure token for email verification link
             String verificationToken = UUID.randomUUID().toString();
             newUser.setVerificationCode(verificationToken);
             newUser.setVerificationCodeExpiresAt(LocalDateTime.now().plusHours(24));
             newUser.setEnabled(false);
             newUser.setAuthorities(List.of("ROLE_USER"));
-            userRepository.save(newUser);
-            sendVerificationEmail(newUser);
+            User savedUser = userRepository.save(newUser);
+            if (betaKeyService != null) {
+                betaKeyService.consumeKeyForUser(betaKey, savedUser);
+            }
+            sendVerificationEmail(savedUser);
+    }
+
+    public boolean isTermsRequired() {
+        return termsRequired;
+    }
+
+    public String getCurrentTermsVersion() {
+        return currentTermsVersion;
+    }
+
+    public boolean requiresTermsAcceptance(User user) {
+        return termsRequired && (user.getTermsVersion() == null
+                || !currentTermsVersion.equals(user.getTermsVersion()));
+    }
+
+    @Transactional
+    public void acceptTerms(User user, String requestedVersion, String acceptedIp) {
+        if (requestedVersion != null && !requestedVersion.isBlank()
+                && !requestedVersion.equals(currentTermsVersion)) {
+            throw new InvalidRequestException("Terms version is outdated");
+        }
+        user.setTermsVersion(currentTermsVersion);
+        user.setTermsAcceptedAt(LocalDateTime.now());
+        user.setTermsAcceptedIp(acceptedIp);
+        userRepository.save(user);
     }
     private void sendVerificationEmail(User user) {
         String subject = "Verify Your DayQuest Account";
@@ -227,6 +328,12 @@ public class AuthService {
                     user.setPasswordResetToken(null);
                     user.setPasswordResetTokenExpiry(null);
                     userRepository.save(user);
+                    if (userSessionService != null) {
+                        userSessionService.revokeAllSessions(user.getUuid(), null);
+                    }
+                    if (loginAttemptService != null) {
+                        loginAttemptService.clearFailures(user.getUsername());
+                    }
                     return CompletableFuture.completedFuture("Password has been reset successfully.");
                 } else {
                     user.setPasswordResetToken(null);

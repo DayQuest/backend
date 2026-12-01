@@ -38,7 +38,7 @@ class QuestIntegrationTest extends AbstractIntegrationTest {
         // When (Create) - Note: Controller methods are async (CompletableFuture)
         MvcResult createResult = mockMvc.perform(post("/quests")
                 .header("X-User-Id", userId.toString())
-                .header("X-User-Name", "testuser")
+                .header("X-Username", "testuser")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(createDTO)))
                 .andExpect(request().asyncStarted())
@@ -54,6 +54,9 @@ class QuestIntegrationTest extends AbstractIntegrationTest {
         assertThat(createdQuest.getUuid()).isNotNull();
         assertThat(createdQuest.getTitle()).isEqualTo("Integration Test Quest");
         assertThat(createdQuest.getCreatorUuid()).isEqualTo(userId);
+        assertThat(createdQuest.getCreatorUsername()).isEqualTo("testuser");
+        assertThat(createdQuest.isActive()).isFalse();
+        assertThat(createdQuest.getCreatedAt()).isNotNull();
 
         // When (Retrieve)
         MvcResult getResult = mockMvc.perform(get("/quests/" + createdQuest.getUuid())

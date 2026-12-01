@@ -28,6 +28,12 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByEmailIgnoreCase(String email);
 
+    /** Includes unverified accounts, unlike findByUsername. */
+    boolean existsByUsernameIgnoreCase(String username);
+
+    /** For the daily signup cap. */
+    long countByCreatedAtGreaterThanEqual(java.time.LocalDateTime since);
+
     User findByVerificationCode(String verificationCode);
 
     // Batch fetch for feed generation - avoids N+1 queries

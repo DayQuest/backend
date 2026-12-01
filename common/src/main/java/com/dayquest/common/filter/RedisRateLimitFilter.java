@@ -100,6 +100,13 @@ public class RedisRateLimitFilter extends OncePerRequestFilter {
         return getClientIp(request);
     }
 
+    static boolean sendsEmail(String path) {
+        return path.endsWith("/auth/resend-verification")
+                || path.endsWith("/auth/forgot-password")
+                || path.endsWith("/auth/2fa/resend")
+                || path.endsWith("/auth/2fa/disable/request-code");
+    }
+
     /**
      * Resolves and applies rate limit based on endpoint and user type.
      */
@@ -115,7 +122,16 @@ public class RedisRateLimitFilter extends OncePerRequestFilter {
                     rateLimitConfigurations.getRegisterLimit(),
                     rateLimitConfigurations.getRegisterWindow());
         }
-        if (path.contains("/videos/upload") || (path.contains("/videos") && "POST".equals(request.getMethod()))) {
+        // Endpoints that send an email: cap per caller so the app can't be used to
+        // flood someone's inbox or burn the SMTP quota.
+        if (sendsEmail(path) && "POST".equals(request.getMethod())) {
+            return rateLimitService.tryConsume("email:" + key,
+                    rateLimitConfigurations.getEmailLimit(),
+                    rateLimitConfigurations.getEmailWindow());
+        }
+        // Only the upload route itself: votes, views and /videos/next are also POSTs
+        // under /videos and must not eat into the daily upload budget.
+        if (path.endsWith("/videos/upload") && "POST".equals(request.getMethod())) {
             return rateLimitService.tryConsume("upload:" + key,
                     rateLimitConfigurations.getVideoUploadLimit(),
                     rateLimitConfigurations.getVideoUploadWindow());
@@ -149,17 +165,17 @@ public class RedisRateLimitFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Gets client IP, considering proxy headers.
+     * Gets the client IP.
+     *
+     * <p>X-Real-IP is set (overwritten, never appended) by the Nginx edge proxy from
+     * {@code $remote_addr}, so clients cannot choose it. The first X-Forwarded-For entry
+     * is client-controlled and is deliberately NOT used: rotating it gave every request
+     * a fresh rate-limit bucket.
      */
     private String getClientIp(HttpServletRequest request) {
-        String xForwardedFor = request.getHeader("X-Forwarded-For");
-        if (xForwardedFor != null && !xForwardedFor.isEmpty()) {
-            return xForwardedFor.split(",")[0].trim();
-        }
-
         String xRealIp = request.getHeader("X-Real-IP");
-        if (xRealIp != null && !xRealIp.isEmpty()) {
-            return xRealIp;
+        if (xRealIp != null && !xRealIp.isBlank()) {
+            return xRealIp.trim();
         }
 
         return request.getRemoteAddr();

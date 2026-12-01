@@ -16,7 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -51,14 +50,13 @@ public class QuestController {
      */
     @GetMapping
     @Async
-    @Cacheable(value = "quests", key = "#page + ':' + #size + ':' + #sortBy + ':' + #sortDirection")
     @Operation(summary = "Get quests (paginated)", description = "Returns a paginated and sortable list of active quests. Includes like/dislike status for the requesting user.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "List of quests returned"),
             @ApiResponse(responseCode = "500", description = "Internal server error")
     })
     public CompletableFuture<ResponseEntity<List<QuestDTO>>> getQuests(
-            @RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader(value = "X-User-Id", required = false) UUID userId,
             @Parameter(description = "Page index (0-based)") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size (max 50)") @RequestParam(defaultValue = "10") int size,
             @Parameter(description = "Sort field: createdAt, score, likes, title") @RequestParam(defaultValue = "createdAt") String sortBy,
@@ -73,11 +71,12 @@ public class QuestController {
                 Sort sort = Sort.by(sortDirection, effectiveSortBy);
                 PageRequest pageRequest = PageRequest.of(page, Math.min(size, 50), sort);
 
-                Page<Quest> questPage = questRepository.findActiveQuestsByDate(pageRequest);
+                // Live quests plus suggestions awaiting review, so the community can vote on them.
+                Page<Quest> questPage = questRepository.findByDeletedFalse(pageRequest);
 
                 // Get user's liked and disliked quests
-                Set<UUID> likedQuests = ratingService.getLikedQuestIds(userId);
-                Set<UUID> dislikedQuests = ratingService.getDislikedQuestIds(userId);
+                Set<UUID> likedQuests = userId != null ? ratingService.getLikedQuestIds(userId) : Set.of();
+                Set<UUID> dislikedQuests = userId != null ? ratingService.getDislikedQuestIds(userId) : Set.of();
 
                 List<QuestDTO> questDTOs = questPage.getContent().stream()
                         .map(quest -> toQuestDTO(quest, likedQuests, dislikedQuests))
@@ -98,7 +97,6 @@ public class QuestController {
      */
     @GetMapping("/{uuid}")
     @Async
-    @Cacheable(value = "quest", key = "#uuid", unless = "#result == null")
     @Operation(summary = "Get quest by UUID", description = "Returns a single quest by its UUID, including like/dislike status for the requesting user.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Quest returned"),
@@ -106,7 +104,7 @@ public class QuestController {
     })
     public CompletableFuture<ResponseEntity<QuestDTO>> getQuest(
             @Parameter(description = "UUID of the quest", required = true) @PathVariable UUID uuid,
-            @RequestHeader("X-User-Id") UUID userId) {
+            @RequestHeader(value = "X-User-Id", required = false) UUID userId) {
 
         return CompletableFuture.supplyAsync(() -> {
             Optional<Quest> questOpt = questRepository.findByUuidAndDeletedFalse(uuid);
@@ -114,8 +112,8 @@ public class QuestController {
                 return ResponseEntity.notFound().build();
             }
 
-            Set<UUID> likedQuests = ratingService.getLikedQuestIds(userId);
-            Set<UUID> dislikedQuests = ratingService.getDislikedQuestIds(userId);
+            Set<UUID> likedQuests = userId != null ? ratingService.getLikedQuestIds(userId) : Set.of();
+            Set<UUID> dislikedQuests = userId != null ? ratingService.getDislikedQuestIds(userId) : Set.of();
 
             return ResponseEntity.ok(toQuestDTO(questOpt.get(), likedQuests, dislikedQuests));
         });
@@ -133,7 +131,8 @@ public class QuestController {
     public CompletableFuture<ResponseEntity<QuestDTO>> createQuest(
             @Valid @RequestBody CreateQuestDTO createQuestDTO,
             @RequestHeader("X-User-Id") UUID userId,
-            @RequestHeader(value = "X-User-Name", required = false) String username) {
+            // The gateway sets X-Username (JwtAuthenticationFilter); X-User-Name was never sent.
+            @RequestHeader(value = "X-Username", required = false) String username) {
 
         return CompletableFuture.supplyAsync(() -> {
             Quest quest = questService.createQuest(
@@ -244,7 +243,6 @@ public class QuestController {
 
     @GetMapping("/user/{userId}")
     @Async
-    @Cacheable(value = "userQuests", key = "#userId + ':' + #page + ':' + #size")
     public CompletableFuture<ResponseEntity<List<QuestDTO>>> getQuestsByUser(
             @PathVariable UUID userId,
             @RequestParam(defaultValue = "0") int page,
@@ -265,7 +263,6 @@ public class QuestController {
 
     @GetMapping("/top")
     @Async
-    @Cacheable(value = "topQuests", unless = "#result == null")
     public CompletableFuture<ResponseEntity<List<QuestDTO>>> getTopQuests(
             @RequestParam(defaultValue = "10") int limit) {
 
@@ -325,18 +322,74 @@ public class QuestController {
     @Operation(summary = "Reroll daily quest", description = "Replaces the current daily quest with a new random one. Limited to 3 rerolls per day.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "New daily quest returned"),
+            @ApiResponse(responseCode = "404", description = "No other quest available"),
             @ApiResponse(responseCode = "429", description = "No rerolls remaining today")
     })
     public CompletableFuture<ResponseEntity<?>> rerollDailyQuest(
             @RequestHeader("X-User-Id") UUID userId) {
 
-        return questService.rerollDailyQuest(userId).thenApply(result -> {
-            if (result == null) {
+        return questService.rerollDailyQuest(userId).thenApply(outcome -> {
+            if (outcome.noRerollsLeft()) {
                 return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                         .body(Map.of("error", "No rerolls remaining today"));
             }
-            return ResponseEntity.ok(toQuestDTO(result, Set.of(), Set.of()));
+            if (outcome.quest() == null) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("error", "No other quest available"));
+            }
+            return ResponseEntity.ok(toQuestDTO(outcome.quest(), Set.of(), Set.of()));
         });
+    }
+
+    // ---- Admin moderation of quest suggestions ----
+
+    private static boolean isAdmin(String roles) {
+        return roles != null && roles.contains("ROLE_ADMIN");
+    }
+
+    @GetMapping("/pending")
+    @Operation(summary = "List quest suggestions awaiting review (admin)")
+    public ResponseEntity<?> getPendingQuests(
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String roles,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        if (!isAdmin(roles)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin role required"));
+        }
+        List<QuestDTO> pending = questService.getPendingQuests(page, size).stream()
+                .map(quest -> toQuestDTO(quest, Set.of(), Set.of()))
+                .collect(Collectors.toList());
+        return ResponseEntity.ok(pending);
+    }
+
+    @PostMapping("/{uuid}/approve")
+    @Operation(summary = "Approve a quest suggestion (admin)", description = "Makes the quest eligible as a daily quest.")
+    public ResponseEntity<?> approveQuest(
+            @PathVariable UUID uuid,
+            @RequestHeader("X-User-Id") UUID moderatorId,
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String roles) {
+        if (!isAdmin(roles)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin role required"));
+        }
+        return questService.approveQuest(uuid, moderatorId)
+                .<ResponseEntity<?>>map(quest -> ResponseEntity.ok(toQuestDTO(quest, Set.of(), Set.of())))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("error", "Quest not found or deleted")));
+    }
+
+    @PostMapping("/{uuid}/reject")
+    @Operation(summary = "Reject or remove a quest (admin)", description = "Soft-deletes the quest; users holding it today get a replacement.")
+    public ResponseEntity<?> rejectQuest(
+            @PathVariable UUID uuid,
+            @RequestHeader("X-User-Id") UUID moderatorId,
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String roles) {
+        if (!isAdmin(roles)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin role required"));
+        }
+        if (!questService.rejectQuest(uuid, moderatorId)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Quest not found"));
+        }
+        return ResponseEntity.ok(Map.of("message", "Quest removed", "uuid", uuid));
     }
 
     @GetMapping("/daily/rerolls")
@@ -366,6 +419,7 @@ public class QuestController {
         dto.setCreatedAt(quest.getCreatedAt());
         dto.setLiked(likedQuests.contains(quest.getUuid()));
         dto.setDisliked(dislikedQuests.contains(quest.getUuid()));
+        dto.setActive(quest.isActive());
         return dto;
     }
 }

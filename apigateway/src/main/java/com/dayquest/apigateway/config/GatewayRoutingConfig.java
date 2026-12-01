@@ -206,6 +206,7 @@ public class GatewayRoutingConfig {
                 .route(RequestPredicates.path("/reports/**"), HandlerFunctions.http())
                 .route(RequestPredicates.path("/badges/**"), HandlerFunctions.http())
                 .route(RequestPredicates.path("/streaks/**"), HandlerFunctions.http())
+                .route(RequestPredicates.path("/legals/**"), HandlerFunctions.http())
                 .filter(lb("content-service"))
                 .build();
     }

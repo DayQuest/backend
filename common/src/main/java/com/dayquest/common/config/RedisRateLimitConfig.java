@@ -214,18 +214,46 @@ public class RedisRateLimitConfig {
             return properties.getEndpoints().get(endpoint);
         }
 
-        // Pre-defined limits for critical endpoints (development-friendly values)
-        public int getLoginLimit() { return 100; }
-        public Duration getLoginWindow() { return Duration.ofMinutes(1); }
+        // Critical-endpoint limits. Defaults are production-safe for an open beta;
+        // override per environment with rate-limit.endpoints.<name>.capacity/window
+        // (env: RATE_LIMIT_ENDPOINTS_<NAME>_CAPACITY / _WINDOW), e.g. relaxed values
+        // for the local E2E smoke test, which logs in many times from one IP.
+        static final String LOGIN = "login";
+        static final String REGISTER = "register";
+        static final String UPLOAD = "upload";
+        static final String SEARCH = "search";
+        static final String EMAIL = "email";
 
-        public int getRegisterLimit() { return 50; }
-        public Duration getRegisterWindow() { return Duration.ofMinutes(1); }
+        private RateLimitProperties.EndpointLimit endpoint(String name, int capacity, Duration window) {
+            RateLimitProperties.EndpointLimit configured = properties.getEndpoints().get(name);
+            if (configured != null) {
+                return configured;
+            }
+            RateLimitProperties.EndpointLimit fallback = new RateLimitProperties.EndpointLimit();
+            fallback.setCapacity(capacity);
+            fallback.setWindow(window);
+            return fallback;
+        }
 
-        public int getVideoUploadLimit() { return 50; }
-        public Duration getVideoUploadWindow() { return Duration.ofMinutes(1); }
+        /** 10 login attempts per minute per IP. */
+        public int getLoginLimit() { return endpoint(LOGIN, 10, Duration.ofMinutes(1)).getCapacity(); }
+        public Duration getLoginWindow() { return endpoint(LOGIN, 10, Duration.ofMinutes(1)).getWindow(); }
 
-        public int getSearchLimit() { return 200; }
-        public Duration getSearchWindow() { return Duration.ofMinutes(1); }
+        /** 5 registrations per hour per IP. */
+        public int getRegisterLimit() { return endpoint(REGISTER, 5, Duration.ofHours(1)).getCapacity(); }
+        public Duration getRegisterWindow() { return endpoint(REGISTER, 5, Duration.ofHours(1)).getWindow(); }
+
+        /** 5 email-sending requests (resend verification, forgot password, 2FA codes) per hour per IP. */
+        public int getEmailLimit() { return endpoint(EMAIL, 5, Duration.ofHours(1)).getCapacity(); }
+        public Duration getEmailWindow() { return endpoint(EMAIL, 5, Duration.ofHours(1)).getWindow(); }
+
+        /** 10 video uploads per day per user (doubles as the daily upload cap). */
+        public int getVideoUploadLimit() { return endpoint(UPLOAD, 10, Duration.ofDays(1)).getCapacity(); }
+        public Duration getVideoUploadWindow() { return endpoint(UPLOAD, 10, Duration.ofDays(1)).getWindow(); }
+
+        /** 60 searches per minute per user/IP. */
+        public int getSearchLimit() { return endpoint(SEARCH, 60, Duration.ofMinutes(1)).getCapacity(); }
+        public Duration getSearchWindow() { return endpoint(SEARCH, 60, Duration.ofMinutes(1)).getWindow(); }
     }
 }
 

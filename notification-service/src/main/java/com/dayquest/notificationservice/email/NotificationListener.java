@@ -18,16 +18,18 @@ public class NotificationListener {
 
     @RabbitListener(queues = RabbitMQConstants.EMAIL_QUEUE)
     public void handleEmailNotification(EmailTemplate emailTemplate) {
-        logger.info("Received email notification: {}", emailTemplate);
-
+        // Never log the template itself: its body holds verify/reset links and 2FA codes.
         try {
             if (emailTemplate == null) {
                 logger.error("Received null email template");
                 return;
             }
 
+            logger.info("Received email notification, subject: {}", emailTemplate.getSubject());
+
             if (emailTemplate.getTo() == null || emailTemplate.getTo().trim().isEmpty()) {
-                logger.error("Received email template with empty recipient: {}", emailTemplate);
+                logger.error("Received email template with empty recipient, subject: {}",
+                        emailTemplate.getSubject());
                 return;
             }
 

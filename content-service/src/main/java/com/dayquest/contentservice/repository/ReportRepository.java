@@ -22,6 +22,19 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
 
     List<Report> findByEntityId(UUID entityId);
 
+    List<Report> findByReporterUuidOrderByCreatedAtDesc(UUID reporterUuid);
+
     long countByStatus(ReportStatus status);
+
+    /** An unresolved report by this user about this thing, for de-duplication. */
+    java.util.Optional<Report> findFirstByReporterUuidAndTypeAndEntityIdAndStatusIn(
+            UUID reporterUuid, ReportType type, UUID entityId, java.util.Collection<ReportStatus> statuses);
+
+    /** How many different people currently report this thing (auto-hide threshold). */
+    @org.springframework.data.jpa.repository.Query("SELECT COUNT(DISTINCT r.reporterUuid) FROM Report r "
+            + "WHERE r.type = :type AND r.entityId = :entityId AND r.status IN :statuses")
+    long countDistinctReporters(@org.springframework.data.repository.query.Param("type") ReportType type,
+                                @org.springframework.data.repository.query.Param("entityId") UUID entityId,
+                                @org.springframework.data.repository.query.Param("statuses") java.util.Collection<ReportStatus> statuses);
 }
 

@@ -19,25 +19,38 @@ public class StorageService {
 
     private final MinioClient minioClient;
     private final String videoBucket;
+    private final String rawVideoBucket;
     private final String thumbnailBucket;
 
     public StorageService(
             MinioClient minioClient,
             @Value("${minio.videoBucket}") String videoBucket,
+            @Value("${minio.rawVideoBucket}") String rawVideoBucket,
             @Value("${minio.thumbnailBucket}") String thumbnailBucket) {
         this.minioClient = minioClient;
         this.videoBucket = videoBucket;
+        this.rawVideoBucket = rawVideoBucket;
         this.thumbnailBucket = thumbnailBucket;
     }
 
     public String uploadVideo(MultipartFile file, UUID videoUuid) {
-        String fileName = videoUuid.toString() + getFileExtension(file.getOriginalFilename());
+        // Name and type come from the sniffed bytes, never from the client.
+        VideoFileType type;
         try {
+            type = VideoFileType.sniff(file.getInputStream()).orElse(VideoFileType.MP4);
+        } catch (Exception e) {
+            type = VideoFileType.MP4;
+        }
+        String fileName = videoUuid.toString() + type.extension();
+        try {
+            // Upload the raw file to the bucket watched by the CDN transcode worker.
+            // The worker converts it to browser-safe H.264/yuv420p, creates a
+            // thumbnail, moves it to the public videos bucket and marks it ACTIVE.
             minioClient.putObject(PutObjectArgs.builder()
-                    .bucket(videoBucket)
+                    .bucket(rawVideoBucket)
                     .object(fileName)
                     .stream(file.getInputStream(), file.getSize(), -1)
-                    .contentType(file.getContentType())
+                    .contentType(type.contentType())
                     .build());
 
             logger.info("Video uploaded successfully: {}", fileName);

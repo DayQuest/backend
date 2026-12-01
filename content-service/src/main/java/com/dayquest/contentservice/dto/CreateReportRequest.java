@@ -16,13 +16,11 @@ public class CreateReportRequest {
 
     private String description;
 
-    @NotNull(message = "Entity ID is required")
     private UUID entityId;
 
     @NotNull(message = "Report type is required")
     private ReportType type;
 
-    @NotNull(message = "Report reason is required")
     private ReportReason reason;
 
 }

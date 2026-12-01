@@ -37,17 +37,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String path = request.getRequestURI();
+        String method = request.getMethod();
 
-        logger.debug("Incoming request path: {}", path);
+        logger.debug("Incoming request {} {}", method, path);
 
         if (isPublicEndpoint(path)) {
             logger.debug("Path {} is public, skipping authentication", path);
-            filterChain.doFilter(request, response);
+            filterChain.doFilter(stripAuthHeaders(request), response);
+            return;
+        }
+
+        String authHeader = request.getHeader("Authorization");
+
+        if (isOptionalAuthGetEndpoint(method, path) && (authHeader == null || authHeader.isBlank())) {
+            logger.debug("Path {} allows guest GET access without token", path);
+            filterChain.doFilter(stripAuthHeaders(request), response);
             return;
         }
 
         logger.debug("Path {} requires authentication", path);
-        String authHeader = request.getHeader("Authorization");
 
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             sendUnauthorizedError(response, "Missing or invalid Authorization header");
@@ -115,6 +123,27 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         return isPublic;
+    }
+
+    private boolean isOptionalAuthGetEndpoint(String method, String path) {
+        if (!"GET".equalsIgnoreCase(method)) {
+            return false;
+        }
+        boolean isExcluded = securityProperties.getProtectedGetExclusions().stream()
+                .anyMatch(pattern -> matchesPattern(path, pattern));
+        if (isExcluded) {
+            return false;
+        }
+        return securityProperties.getOptionalAuthGetPaths().stream()
+                .anyMatch(pattern -> matchesPattern(path, pattern));
+    }
+
+    private AuthenticatedRequestWrapper stripAuthHeaders(HttpServletRequest request) {
+        AuthenticatedRequestWrapper wrapper = new AuthenticatedRequestWrapper(request);
+        wrapper.setHeader("X-User-Id", null);
+        wrapper.setHeader("X-Username", null);
+        wrapper.setHeader("X-User-Roles", null);
+        return wrapper;
     }
 
     private boolean matchesPattern(String path, String pattern) {

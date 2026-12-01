@@ -1,0 +1,1 @@
+ALTER TABLE reports ALTER COLUMN entity_id DROP NOT NULL;

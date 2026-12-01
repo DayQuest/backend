@@ -14,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -37,6 +38,14 @@ public class ReportController {
         UUID reporterUuid = UUID.fromString(userIdHeader);
         Report report = reportService.createReport(request, reporterUuid);
         return ResponseEntity.status(HttpStatus.CREATED).body(report);
+    }
+
+    @GetMapping("/mine")
+    @Operation(summary = "Get reports submitted by the authenticated user")
+    public ResponseEntity<List<Report>> getMyReports(
+            @RequestHeader("X-User-Id") String userIdHeader) {
+        UUID reporterUuid = UUID.fromString(userIdHeader);
+        return ResponseEntity.ok(reportService.getReportsByReporter(reporterUuid));
     }
 
     @GetMapping("/{id}")
@@ -78,8 +87,9 @@ public class ReportController {
         UUID modUuid = UUID.fromString(userIdHeader);
         ReportStatus newStatus = ReportStatus.valueOf(body.getOrDefault("status", "RESOLVED"));
         String modMessage = body.get("message");
+        String actionTaken = body.get("actionTaken");
 
-        boolean resolved = reportService.resolveReport(id, newStatus, modMessage, modUuid);
+        boolean resolved = reportService.resolveReport(id, newStatus, modMessage, modUuid, actionTaken);
         if (!resolved) {
             return ResponseEntity.notFound().build();
         }

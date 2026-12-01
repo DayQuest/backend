@@ -80,24 +80,6 @@ public class FriendshipService {
         return true;
     }
 
-    @Transactional
-    public boolean blockUser(UUID userUuid, UUID blockedUuid) {
-        Optional<Friendship> existingFriendship = friendshipRepository.findFriendshipBetween(userUuid, blockedUuid);
-
-        Friendship friendship;
-        if (existingFriendship.isPresent()) {
-            friendship = existingFriendship.get();
-        } else {
-            friendship = new Friendship();
-            friendship.setUserUuid(userUuid);
-            friendship.setFriendUuid(blockedUuid);
-        }
-
-        friendship.setStatus(FriendshipStatus.BLOCKED);
-        friendshipRepository.save(friendship);
-        return true;
-    }
-
     public Page<Friendship> getFriends(UUID userUuid, Pageable pageable) {
         return friendshipRepository.findFriendsByUserUuidAndStatus(userUuid, FriendshipStatus.ACCEPTED, pageable);
     }

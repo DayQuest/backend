@@ -70,3 +70,32 @@ groups:
         annotations:
           summary: "RabbitMQ queue backlog high"
           description: "RabbitMQ ready message backlog is above 1000 for 10 minutes."
+
+  - name: dayquest-infra-alerts
+    rules:
+      - alert: DayQuestDiskSpaceLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host disk space below 15% ({{ $labels.instance }})"
+          description: "Available disk space on {{ $labels.instance }} ({{ $labels.mountpoint }}) has been below 15% for 10 minutes."
+
+      - alert: DayQuestDiskSpaceCritical
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) < 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Host disk space critical (<5%) ({{ $labels.instance }})"
+          description: "Available disk space on {{ $labels.instance }} ({{ $labels.mountpoint }}) has been below 5% for 5 minutes."
+
+      - alert: DayQuestPrometheusTargetDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scrape target down ({{ $labels.job }})"
+          description: "Prometheus target {{ $labels.instance }} for job {{ $labels.job }} has been unreachable for 5 minutes."

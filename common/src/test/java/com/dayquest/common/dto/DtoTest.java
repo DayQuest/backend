@@ -56,6 +56,21 @@ class DtoTest {
     }
 
     @Test
+    @DisplayName("LoginResponse twoFactorRequired factory should omit tokens and include challenge")
+    void loginResponseTwoFactorRequiredFactory() {
+        UUID userId = UUID.randomUUID();
+        LoginResponse response = LoginResponse.twoFactorRequired(userId, "alice", "TOTP", "challenge-123");
+
+        assertTrue(response.isSuccess());
+        assertTrue(response.isRequiresTwoFactor());
+        assertEquals("TOTP", response.getTwoFactorMethod());
+        assertEquals("challenge-123", response.getChallengeToken());
+        assertEquals(userId, response.getUserId());
+        assertEquals("alice", response.getUsername());
+        assertNull(response.getTokens());
+    }
+
+    @Test
     @DisplayName("RefreshTokenRequest should store refresh token")
     void refreshTokenRequestShouldStoreToken() {
         RefreshTokenRequest request = new RefreshTokenRequest("refresh123");

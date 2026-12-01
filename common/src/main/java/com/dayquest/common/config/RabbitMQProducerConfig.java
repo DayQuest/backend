@@ -95,17 +95,39 @@ public class RabbitMQProducerConfig {
         return BindingBuilder.bind(userDeletedSocialQueue).to(userExchange).with(RabbitMQConstants.USER_DELETED_ROUTING_KEY);
     }
 
+    // --- Video Exchange - for video hashtag indexing events ---
     @Bean
-    public Jackson2JsonMessageConverter jsonMessageConverter() {
-        return new Jackson2JsonMessageConverter();
+    public TopicExchange videoExchange() {
+        return new TopicExchange(RabbitMQConstants.VIDEO_EXCHANGE, true, false);
     }
 
     @Bean
-    public Queue socialDeleteQueue() {
-        return QueueBuilder.durable(RabbitMQConstants.USER_DELETED_SOCIAL_QUEUE)
-                .withArgument("x-dead-letter-exchange", "dlx.exchange")
-                .withArgument("x-dead-letter-routing-key", "deadLetter")
+    public Queue videoHashtagsSocialQueue() {
+        return QueueBuilder.durable(RabbitMQConstants.VIDEO_HASHTAGS_SOCIAL_QUEUE)
+                .withArgument("x-dead-letter-exchange", RabbitMQConstants.DLX_EXCHANGE)
                 .build();
+    }
+
+    @Bean
+    public Binding videoHashtagsSocialBinding(Queue videoHashtagsSocialQueue, TopicExchange videoExchange) {
+        return BindingBuilder.bind(videoHashtagsSocialQueue).to(videoExchange).with(RabbitMQConstants.VIDEO_HASHTAGS_ROUTING_KEY);
+    }
+
+    @Bean
+    public Queue moderationVideoQueue() {
+        return QueueBuilder.durable(RabbitMQConstants.MODERATION_VIDEO_QUEUE)
+                .withArgument("x-dead-letter-exchange", RabbitMQConstants.DLX_EXCHANGE)
+                .build();
+    }
+
+    @Bean
+    public Binding moderationVideoBinding(Queue moderationVideoQueue, TopicExchange videoExchange) {
+        return BindingBuilder.bind(moderationVideoQueue).to(videoExchange).with(RabbitMQConstants.MODERATION_ROUTING_KEY);
+    }
+
+    @Bean
+    public Jackson2JsonMessageConverter jsonMessageConverter() {
+        return new Jackson2JsonMessageConverter();
     }
 
     @Bean

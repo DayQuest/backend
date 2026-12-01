@@ -7,10 +7,14 @@ import com.dayquest.common.exception.InvalidRequestException;
 import com.dayquest.common.exception.UserAlreadyExistsException;
 import com.dayquest.userservice.dto.*;
 import com.dayquest.userservice.enums.Punishments;
+import com.dayquest.userservice.exceptions.InvalidBetaKeyException;
 import com.dayquest.userservice.models.User;
 import com.dayquest.userservice.repositories.UserRepository;
 import com.dayquest.userservice.services.AuthService;
+import com.dayquest.userservice.services.LoginAttemptService;
+import com.dayquest.userservice.services.TwoFactorService;
 import com.dayquest.userservice.services.UserServiceJwtService;
+import com.dayquest.userservice.services.UserSessionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -20,12 +24,15 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -37,13 +44,34 @@ public class AuthController {
     private final UserRepository userRepository;
     private final BCryptPasswordEncoder passwordEncoder;
     private final UserServiceJwtService jwtService;
+    private final TwoFactorService twoFactorService;
+    private final UserSessionService userSessionService;
+    private final LoginAttemptService loginAttemptService;
 
     public AuthController(AuthService authService, UserRepository userRepository,
                           BCryptPasswordEncoder passwordEncoder, UserServiceJwtService jwtService) {
+        this(authService, userRepository, passwordEncoder, jwtService, null, null, null);
+    }
+
+    public AuthController(AuthService authService, UserRepository userRepository,
+                          BCryptPasswordEncoder passwordEncoder, UserServiceJwtService jwtService,
+                          TwoFactorService twoFactorService) {
+        this(authService, userRepository, passwordEncoder, jwtService, twoFactorService, null, null);
+    }
+
+    @Autowired
+    public AuthController(AuthService authService, UserRepository userRepository,
+                          BCryptPasswordEncoder passwordEncoder, UserServiceJwtService jwtService,
+                          TwoFactorService twoFactorService,
+                          UserSessionService userSessionService,
+                          LoginAttemptService loginAttemptService) {
         this.authService = authService;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.twoFactorService = twoFactorService;
+        this.userSessionService = userSessionService;
+        this.loginAttemptService = loginAttemptService;
     }
 
     @PostMapping("/register")
@@ -58,16 +86,135 @@ public class AuthController {
                     content = @Content(schema = @Schema(implementation = String.class))),
             @ApiResponse(responseCode = "400", description = "Validation error or invalid request",
                     content = @Content(schema = @Schema(implementation = String.class))),
+            @ApiResponse(responseCode = "406", description = "Invalid or unavailable beta key",
+                    content = @Content(schema = @Schema(implementation = String.class))),
             @ApiResponse(responseCode = "409", description = "Username or email already in use",
                     content = @Content(schema = @Schema(implementation = String.class)))
     })
-    public ResponseEntity<String> register(@Valid @RequestBody RegisterDTO registerDTO) {
-        try{
-            authService.register(registerDTO.getUsername(), registerDTO.getEmail(), registerDTO.getPassword());
+    public ResponseEntity<String> register(@Valid @RequestBody RegisterDTO registerDTO,
+                                           HttpServletRequest request) {
+        try {
+            authService.register(
+                    registerDTO.getUsername(),
+                    registerDTO.getEmail(),
+                    registerDTO.getPassword(),
+                    registerDTO.getBetaKey(),
+                    registerDTO.getAcceptedTerms(),
+                    registerDTO.getTermsVersion(),
+                    resolveClientIp(request));
             return ResponseEntity.ok("Registered Successfully");
-        } catch (InvalidRequestException | UserAlreadyExistsException e){
+        } catch (InvalidBetaKeyException e) {
+            return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).body(e.getMessage());
+        } catch (AuthService.SignupsClosedException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header("Retry-After", "3600")
+                    .body(e.getMessage());
+        } catch (InvalidRequestException | UserAlreadyExistsException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
+    }
+
+    @GetMapping("/terms/current")
+    @Operation(
+            summary = "Get current terms version",
+            description = "Returns the terms version new registrations must accept and whether acceptance is enforced.",
+            security = {}
+    )
+    public ResponseEntity<Map<String, Object>> currentTerms() {
+        return ResponseEntity.ok(Map.of(
+                "version", authService.getCurrentTermsVersion(),
+                "required", authService.isTermsRequired()));
+    }
+
+    @GetMapping("/terms/status")
+    @Operation(
+            summary = "Get the caller's terms acceptance status",
+            description = "Tells the client whether the signed-in user must accept the current terms version.",
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<?> termsStatus(@RequestHeader("X-User-Id") UUID userId) {
+        return userRepository.findById(userId)
+                .<ResponseEntity<?>>map(user -> ResponseEntity.ok(Map.of(
+                        "version", authService.getCurrentTermsVersion(),
+                        "acceptedVersion", user.getTermsVersion() != null ? user.getTermsVersion() : "",
+                        "requiresAcceptance", authService.requiresTermsAcceptance(user))))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("error", "User not found")));
+    }
+
+    @PostMapping("/terms/accept")
+    @Operation(
+            summary = "Accept the current terms version",
+            description = "Records versioned Terms/Privacy acceptance for the signed-in user.",
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<?> acceptTerms(
+            @RequestHeader("X-User-Id") UUID userId,
+            @RequestBody(required = false) Map<String, String> body,
+            HttpServletRequest request) {
+        String requestedVersion = body != null ? body.get("version") : null;
+        return userRepository.findById(userId)
+                .<ResponseEntity<?>>map(user -> {
+                    try {
+                        authService.acceptTerms(user, requestedVersion, resolveClientIp(request));
+                        return ResponseEntity.ok(Map.of(
+                                "accepted", true,
+                                "version", authService.getCurrentTermsVersion()));
+                    } catch (InvalidRequestException e) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT)
+                                .body(Map.of("error", e.getMessage()));
+                    }
+                })
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("error", "User not found")));
+    }
+
+    private String resolveClientIp(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        return request.getRemoteAddr();
+    }
+
+    private String resolveDeviceInfo(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        String ua = request.getHeader("User-Agent");
+        return (ua != null && !ua.isBlank()) ? ua.trim() : null;
+    }
+
+    private UUID resolveUserId(String userIdHeader, String authHeader) {
+        if (userIdHeader != null && !userIdHeader.isBlank()) {
+            try {
+                return UUID.fromString(userIdHeader.trim());
+            } catch (IllegalArgumentException ignored) {
+                return null;
+            }
+        }
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            try {
+                return jwtService.extractUserId(authHeader.substring(7));
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private UUID resolveSessionId(String authHeader) {
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            return jwtService.extractSessionId(authHeader.substring(7));
+        }
+        return null;
+    }
+
+    public ResponseEntity<LoginResponse> login(LoginDTO loginDTO) {
+        return login(loginDTO, null);
     }
 
     @PostMapping("/login")
@@ -85,9 +232,25 @@ public class AuthController {
             @ApiResponse(responseCode = "403", description = "Account is banned",
                     content = @Content(schema = @Schema(implementation = LoginResponse.class))),
             @ApiResponse(responseCode = "404", description = "User not found",
+                    content = @Content(schema = @Schema(implementation = LoginResponse.class))),
+            @ApiResponse(responseCode = "429", description = "Too many failed login attempts",
                     content = @Content(schema = @Schema(implementation = LoginResponse.class)))
     })
-    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginDTO loginDTO) {
+    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginDTO loginDTO,
+                                               HttpServletRequest request) {
+        // Lock out per username+IP: a stranger hammering your username locks out
+        // only their own IP, not you. Brute force across IPs is capped by the
+        // per-IP login rate limit (RedisRateLimitFilter).
+        String lockoutKey = loginDTO.getUsername() + "|" + resolveClientIp(request);
+        if (loginAttemptService != null) {
+            long lockoutRemaining = loginAttemptService.getLockoutRemainingSeconds(lockoutKey);
+            if (lockoutRemaining > 0) {
+                return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                        .header("Retry-After", String.valueOf(lockoutRemaining))
+                        .body(LoginResponse.error("Too many failed login attempts. Try again later."));
+            }
+        }
+
         User user = userRepository.findByUsername(loginDTO.getUsername());
         if (user == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -99,6 +262,9 @@ public class AuthController {
         }
 
         if (!passwordEncoder.matches(loginDTO.getPassword(), user.getPassword())) {
+            if (loginAttemptService != null) {
+                loginAttemptService.recordFailedAttempt(lockoutKey);
+            }
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(LoginResponse.error("Invalid password"));
         }
@@ -108,8 +274,27 @@ public class AuthController {
                     .body(LoginResponse.error("User not verified"));
         }
 
-        AuthTokenResponse tokens = jwtService.generateTokenPair(user);
+        if (loginAttemptService != null) {
+            loginAttemptService.clearFailures(lockoutKey);
+        }
+
+        if (user.isTwoFactorEnabled() && twoFactorService != null) {
+            String challengeToken = twoFactorService.createLoginChallenge(user);
+            return ResponseEntity.ok(LoginResponse.twoFactorRequired(
+                    user.getUuid(),
+                    user.getUsername(),
+                    user.getTwoFactorMethod().name(),
+                    challengeToken));
+        }
+
+        AuthTokenResponse tokens = userSessionService != null
+                ? userSessionService.createSession(user, resolveDeviceInfo(request), resolveClientIp(request))
+                : jwtService.generateTokenPair(user);
         return ResponseEntity.ok(LoginResponse.success(user.getUuid(), user.getUsername(), tokens));
+    }
+
+    public ResponseEntity<?> refreshToken(RefreshTokenRequest request) {
+        return refreshToken(request, null);
     }
 
     @PostMapping("/refresh")
@@ -124,20 +309,28 @@ public class AuthController {
                     content = @Content(schema = @Schema(implementation = AuthTokenResponse.class))),
             @ApiResponse(responseCode = "401", description = "Refresh token is invalid or expired")
     })
-    public ResponseEntity<?> refreshToken(@RequestBody RefreshTokenRequest request) {
+    public ResponseEntity<?> refreshToken(@RequestBody RefreshTokenRequest request,
+                                          HttpServletRequest httpRequest) {
         try {
-            AuthTokenResponse tokens = jwtService.refreshTokens(request.getRefreshToken());
+            String rawRefresh = request != null ? request.getRefreshToken() : null;
+            AuthTokenResponse tokens = userSessionService != null
+                    ? userSessionService.rotateSession(rawRefresh, resolveDeviceInfo(httpRequest), resolveClientIp(httpRequest))
+                    : jwtService.refreshTokens(rawRefresh);
             return ResponseEntity.ok(tokens);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(LoginResponse.error("Invalid or expired refresh token"));
+                    .body(LoginResponse.error(e.getMessage() != null ? e.getMessage() : "Invalid or expired refresh token"));
         }
+    }
+
+    public ResponseEntity<String> logout(String authHeader) {
+        return logout(authHeader, null);
     }
 
     @PostMapping("/logout")
     @Operation(
             summary = "Logout (invalidate session)",
-            description = "Logs out the currently authenticated user. The client should discard stored tokens.",
+            description = "Logs out the currently authenticated user and revokes the active session.",
             security = @SecurityRequirement(name = "bearerAuth")
     )
     @ApiResponses({
@@ -145,8 +338,76 @@ public class AuthController {
                     content = @Content(schema = @Schema(implementation = String.class))),
             @ApiResponse(responseCode = "401", description = "Missing or invalid token")
     })
-    public ResponseEntity<String> logout(@RequestHeader("Authorization") String authHeader) {
+    public ResponseEntity<String> logout(
+            @RequestHeader("Authorization") String authHeader,
+            @RequestBody(required = false) RefreshTokenRequest body) {
+        if (userSessionService != null) {
+            UUID userId = resolveUserId(null, authHeader);
+            UUID sessionId = resolveSessionId(authHeader);
+            String refreshToken = body != null ? body.getRefreshToken() : null;
+            if (userId != null) {
+                userSessionService.revokeByRefreshTokenOrSessionId(userId, refreshToken, sessionId);
+            }
+        }
         return ResponseEntity.ok("Logged out successfully");
+    }
+
+    @GetMapping("/sessions")
+    @Operation(
+            summary = "List active sessions for the current user",
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<?> listSessions(
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        UUID userId = resolveUserId(userIdHeader, authHeader);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        if (userSessionService == null) {
+            return ResponseEntity.ok(java.util.List.of());
+        }
+        UUID currentSessionId = resolveSessionId(authHeader);
+        return ResponseEntity.ok(userSessionService.listActiveSessions(userId, currentSessionId));
+    }
+
+    @DeleteMapping("/sessions/{id}")
+    @Operation(
+            summary = "Revoke a specific session",
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<?> revokeSession(
+            @PathVariable UUID id,
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        UUID userId = resolveUserId(userIdHeader, authHeader);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        if (userSessionService == null || !userSessionService.revokeSession(userId, id)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Session not found"));
+        }
+        return ResponseEntity.ok(Map.of("revoked", true));
+    }
+
+    @PostMapping("/sessions/revoke-all")
+    @Operation(
+            summary = "Revoke all sessions (optionally keeping current session)",
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<?> revokeAllSessions(
+            @RequestParam(defaultValue = "false") boolean keepCurrent,
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        UUID userId = resolveUserId(userIdHeader, authHeader);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        UUID currentSessionId = keepCurrent ? resolveSessionId(authHeader) : null;
+        int revokedCount = userSessionService != null
+                ? userSessionService.revokeAllSessions(userId, currentSessionId)
+                : 0;
+        return ResponseEntity.ok(Map.of("revokedCount", revokedCount));
     }
 
     /**

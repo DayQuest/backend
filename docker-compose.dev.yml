@@ -72,7 +72,8 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio:latest
+    user: "0:0"
     container_name: minio
     ports:
       - "9000:9000"
@@ -86,22 +87,19 @@ services:
     networks:
       - dayquest-network
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
   eureka-server:
     build:
       context: .
       dockerfile: eureka-server/Dockerfile
     container_name: eureka-server
+    mem_limit: 512m
     ports:
       - "${EUREKA_SERVER_PORT}:8761"
     environment:
       - SPRING_PROFILES_ACTIVE=docker
       - EUREKA_INSTANCE_HOSTNAME=eureka-server
+      - JAVA_TOOL_OPTIONS=-Xms128m -Xmx256m
     env_file:
       - stack.env
     restart: unless-stopped
@@ -112,17 +110,20 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 30s
 
   config-server:
     build:
       context: .
       dockerfile: config-server/Dockerfile
     container_name: config-server
+    mem_limit: 512m
     ports:
       - "${CONFIG_SERVER_PORT}:8888"
     environment:
       - SPRING_PROFILES_ACTIVE=native,docker
       - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
+      - JAVA_TOOL_OPTIONS=-Xms128m -Xmx256m
     env_file:
       - stack.env
     depends_on:
@@ -136,12 +137,14 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 30s
 
   api-gateway:
     build:
       context: .
       dockerfile: apigateway/Dockerfile
     container_name: api-gateway
+    mem_limit: 640m
     ports:
       - "${API_SERVER_PORT}:8080"
     environment:
@@ -149,6 +152,11 @@ services:
       - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
       - SPRING_CLOUD_CONFIG_URI=http://config-server:8888
       - JWT_SECRET=${JWT_SECRET}
+      - SPRING_RABBITMQ_HOST=rabbitmq
+      - SPRING_RABBITMQ_PORT=5672
+      - SPRING_RABBITMQ_USERNAME=${RABBITMQ_USER}
+      - SPRING_RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - JAVA_TOOL_OPTIONS=-Xms192m -Xmx384m
     env_file:
       - stack.env
     depends_on:
@@ -165,6 +173,7 @@ services:
       context: .
       dockerfile: user-service/Dockerfile
     container_name: user-service
+    mem_limit: 768m
     ports:
       - "${USER_SERVER_PORT}:8081"
     environment:
@@ -182,6 +191,9 @@ services:
       - REDIS_HOST=${REDIS_HOST:-redis}
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - DAYQUEST_TERMS_REQUIRED=${DAYQUEST_TERMS_REQUIRED:-true}
+      - DAYQUEST_TERMS_VERSION=${DAYQUEST_TERMS_VERSION:-2026-11-30}
+      - JAVA_TOOL_OPTIONS=-Xms192m -Xmx512m
     env_file:
       - stack.env
     restart: unless-stopped
@@ -204,6 +216,7 @@ services:
       context: .
       dockerfile: notification-service/Dockerfile
     container_name: notification-service
+    mem_limit: 512m
     ports:
       - "${NOTIFICATION_SERVER_PORT}:8082"
     environment:
@@ -214,6 +227,7 @@ services:
       - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
       - MAIL_USERNAME=${MAIL_USERNAME}
       - MAIL_PASSWORD=${MAIL_PASSWORD}
+      - JAVA_TOOL_OPTIONS=-Xms128m -Xmx256m
     env_file:
       - stack.env
     restart: unless-stopped
@@ -232,6 +246,7 @@ services:
       context: .
       dockerfile: quest-service/Dockerfile
     container_name: quest-service
+    mem_limit: 640m
     ports:
       - "${QUEST_SERVER_PORT}:8083"
     environment:
@@ -241,6 +256,11 @@ services:
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/dayquest
       - SPRING_DATASOURCE_USERNAME=${SPRING_DATASOURCE_USERNAME}
       - SPRING_DATASOURCE_PASSWORD=${SPRING_DATASOURCE_PASSWORD}
+      - SPRING_RABBITMQ_HOST=rabbitmq
+      - SPRING_RABBITMQ_PORT=5672
+      - SPRING_RABBITMQ_USERNAME=${RABBITMQ_USER}
+      - SPRING_RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - JAVA_TOOL_OPTIONS=-Xms128m -Xmx384m
     env_file:
       - stack.env
     restart: unless-stopped
@@ -250,6 +270,8 @@ services:
       eureka-server:
         condition: service_healthy
       postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - dayquest-network
@@ -261,6 +283,7 @@ services:
       context: .
       dockerfile: video-service/Dockerfile
     container_name: video-service
+    mem_limit: 768m
     ports:
       - "${VIDEO_SERVER_PORT:-8085}:8085"
     environment:
@@ -276,6 +299,7 @@ services:
       - REDIS_ENABLED=${REDIS_ENABLED:-false}
       - REDIS_HOST=${REDIS_HOST:-redis}
       - REDIS_PORT=${REDIS_PORT:-6379}
+      - JAVA_TOOL_OPTIONS=-Xms192m -Xmx512m
     env_file:
       - stack.env
     restart: unless-stopped
@@ -287,7 +311,7 @@ services:
       postgres:
         condition: service_healthy
       minio:
-        condition: service_healthy
+        condition: service_started
       redis:
         condition: service_started
     networks:
@@ -298,6 +322,7 @@ services:
       context: .
       dockerfile: social-service/Dockerfile
     container_name: social-service
+    mem_limit: 640m
     ports:
       - "${SOCIAL_SERVER_PORT:-8086}:8086"
     environment:
@@ -311,6 +336,7 @@ services:
       - SPRING_RABBITMQ_PORT=5672
       - SPRING_RABBITMQ_USERNAME=${RABBITMQ_USER}
       - SPRING_RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - JAVA_TOOL_OPTIONS=-Xms128m -Xmx384m
     env_file:
       - stack.env
     restart: unless-stopped
@@ -331,6 +357,7 @@ services:
       context: .
       dockerfile: content-service/Dockerfile
     container_name: content-service
+    mem_limit: 640m
     ports:
       - "${CONTENT_SERVER_PORT:-8087}:8087"
     environment:
@@ -340,6 +367,11 @@ services:
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/dayquest
       - SPRING_DATASOURCE_USERNAME=${SPRING_DATASOURCE_USERNAME}
       - SPRING_DATASOURCE_PASSWORD=${SPRING_DATASOURCE_PASSWORD}
+      - SPRING_RABBITMQ_HOST=rabbitmq
+      - SPRING_RABBITMQ_PORT=5672
+      - SPRING_RABBITMQ_USERNAME=${RABBITMQ_USER}
+      - SPRING_RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - JAVA_TOOL_OPTIONS=-Xms128m -Xmx384m
     env_file:
       - stack.env
     restart: unless-stopped
@@ -349,6 +381,8 @@ services:
       eureka-server:
         condition: service_healthy
       postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - dayquest-network

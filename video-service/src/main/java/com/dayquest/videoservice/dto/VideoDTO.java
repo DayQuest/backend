@@ -2,6 +2,7 @@ package com.dayquest.videoservice.dto;
 import com.dayquest.videoservice.model.SecurityLevel;
 import com.dayquest.videoservice.model.VideoStatus;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -32,4 +33,5 @@ public class VideoDTO {
     private LocalDateTime createdAt;
     private boolean isLikedByUser;
     private boolean isDislikedByUser;
+    private List<String> hashtags;
 }

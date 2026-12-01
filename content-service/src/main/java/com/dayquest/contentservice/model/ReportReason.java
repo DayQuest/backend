@@ -8,6 +8,8 @@ public enum ReportReason {
     SEXUAL_CONTENT,
     MISINFORMATION,
     COPYRIGHT,
+    BUG_REPORT,
+    FEEDBACK,
     OTHER
 }
 

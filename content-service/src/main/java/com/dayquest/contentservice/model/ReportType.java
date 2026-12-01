@@ -4,6 +4,7 @@ public enum ReportType {
     USER,
     VIDEO,
     QUEST,
-    COMMENT
+    COMMENT,
+    BUG
 }
 

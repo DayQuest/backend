@@ -49,6 +49,12 @@ public interface QuestRepository extends JpaRepository<Quest, UUID> {
     @Query("SELECT q FROM Quest q WHERE q.active = true AND q.deleted = false ORDER BY q.createdAt DESC")
     Page<Quest> findActiveQuestsByDate(Pageable pageable);
 
+    // Vote list: live quests and suggestions awaiting review (sort comes from the Pageable)
+    Page<Quest> findByDeletedFalse(Pageable pageable);
+
+    // Suggestions awaiting moderator review
+    Page<Quest> findByActiveFalseAndDeletedFalse(Pageable pageable);
+
     // Quests by creator
     Page<Quest> findByCreatorUuidAndDeletedFalse(UUID creatorUuid, Pageable pageable);
 

@@ -9,25 +9,35 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
-import java.util.Optional;
-import java.util.Random;
-import java.util.UUID;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class QuestService {
 
     private static final Logger logger = LoggerFactory.getLogger(QuestService.class);
-    private static final Random RANDOM = new Random();
+
+    /** Fallback when no Clock bean is wired (plain Mockito tests). */
+    static final Clock DEFAULT_CLOCK = Clock.system(ZoneId.of("Europe/Berlin"));
+
+    /** Daily quests are drawn from at most this many of the best-scored active quests. */
+    private static final int DAILY_POOL_LIMIT = 100;
 
     @Autowired
     private QuestRepository questRepository;
@@ -35,8 +45,25 @@ public class QuestService {
     @Autowired
     private DailyQuestAssignmentRepository dailyQuestAssignmentRepository;
 
+    /** Decides what "today" is; see QuestTimeConfig (dayquest.timezone). */
+    @Autowired(required = false)
+    private Clock questClock;
+
+    /** Outcome of a reroll: either a new quest, no rerolls left, or nothing else to pick. */
+    public record RerollOutcome(Quest quest, boolean noRerollsLeft) {
+        public static RerollOutcome rerolled(Quest quest) { return new RerollOutcome(quest, false); }
+        public static RerollOutcome exhausted() { return new RerollOutcome(null, true); }
+        public static RerollOutcome nothingElse() { return new RerollOutcome(null, false); }
+    }
+
+    LocalDate today() {
+        return LocalDate.now(questClock != null ? questClock : DEFAULT_CLOCK);
+    }
+
     /**
-     * Create a new quest
+     * Create a new quest suggestion. Suggestions start inactive: they show up in
+     * the vote list but are only handed out as daily quests after an admin
+     * approves them (see approveQuest).
      */
     @Async
     @Transactional
@@ -55,7 +82,7 @@ public class QuestService {
             quest.setCreatorUsername(creatorUsername);
 
             questRepository.save(quest);
-            logger.info("Quest created: {} by user {} ({})", quest.getUuid(), creatorUsername, creatorId);
+            logger.info("Quest suggested: {} by user {}", quest.getUuid(), creatorId);
             return quest;
         });
     }
@@ -80,125 +107,140 @@ public class QuestService {
     }
 
     /**
-     * Get a random quest from the top quests
+     * Get a random quest from the better-scored half of the active pool.
      */
     @Async
     public CompletableFuture<Quest> getRandomQuest() {
-        return CompletableFuture.supplyAsync(() -> {
-            long totalCount = questRepository.countActiveQuests();
-            if (totalCount == 0) {
-                return null;
-            }
-
-            // Get from top 50% to ensure quality
-            int topCount = Math.max(1, (int) Math.ceil(totalCount * 0.5));
-            int limit = Math.min(topCount, 100);
-
-            Page<Quest> topQuests = questRepository.findTopQuestsByScore(PageRequest.of(0, limit));
-            List<Quest> quests = topQuests.getContent();
-
-            if (quests.isEmpty()) {
-                return null;
-            }
-
-            return quests.get(RANDOM.nextInt(quests.size()));
-        });
+        return CompletableFuture.supplyAsync(() -> pickRandomQuest(null));
     }
 
     /**
-     * Get daily quest for user - either existing assignment or create new one
+     * Picks a random active quest from the better-scored half of the pool,
+     * never {@code exclude}. Returns null only when no other active quest exists.
+     */
+    Quest pickRandomQuest(UUID exclude) {
+        long totalCount = questRepository.countActiveQuests();
+        if (totalCount == 0) {
+            return null;
+        }
+        int topCount = Math.max(1, (int) Math.ceil(totalCount * 0.5));
+        // Ask for one extra so excluding the current quest never empties a pool of one-plus.
+        int limit = Math.min(topCount + 1, DAILY_POOL_LIMIT);
+
+        List<Quest> candidates = questRepository.findTopQuestsByScore(PageRequest.of(0, limit))
+                .getContent().stream()
+                .filter(q -> exclude == null || !q.getUuid().equals(exclude))
+                .toList();
+
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        return candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
+    }
+
+    /**
+     * Get today's quest for the user, assigning one on first call.
      */
     @Async
-    @Transactional
     public CompletableFuture<Quest> getDailyQuestForUser(UUID userId) {
-        return CompletableFuture.supplyAsync(() -> {
-            LocalDate today = LocalDate.now();
-
-            // Check for existing assignment
-            Optional<DailyQuestAssignment> existingAssignment =
-                    dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today);
-
-            if (existingAssignment.isPresent()) {
-                UUID questId = existingAssignment.get().getQuestId();
-                return questRepository.findByUuidAndDeletedFalse(questId).orElse(null);
-            }
-
-            // Create new assignment
-            Quest randomQuest = getRandomQuest().join();
-            if (randomQuest == null) {
-                logger.warn("No quests available for daily assignment to user {}", userId);
-                return null;
-            }
-
-            DailyQuestAssignment assignment = DailyQuestAssignment.builder()
-                    .userId(userId)
-                    .questId(randomQuest.getUuid())
-                    .assignedDate(today)
-                    .build();
-            dailyQuestAssignmentRepository.save(assignment);
-
-            logger.info("Assigned daily quest {} to user {}", randomQuest.getUuid(), userId);
-            return randomQuest;
-        });
+        return CompletableFuture.supplyAsync(() -> resolveDailyQuest(userId));
     }
 
     /**
-     * Reroll daily quest - get a new random quest if rerolls available
+     * Not transactional on purpose: each repository call commits on its own, so
+     * a concurrent first load surfaces as a unique-key violation on insert,
+     * which we resolve by reading the winner's assignment.
+     */
+    Quest resolveDailyQuest(UUID userId) {
+        LocalDate today = today();
+
+        Optional<DailyQuestAssignment> existing =
+                dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today);
+        if (existing.isPresent()) {
+            return questForAssignment(existing.get());
+        }
+
+        Quest randomQuest = pickRandomQuest(null);
+        if (randomQuest == null) {
+            logger.warn("No active quests available for daily assignment to user {}", userId);
+            return null;
+        }
+
+        DailyQuestAssignment assignment = DailyQuestAssignment.builder()
+                .userId(userId)
+                .questId(randomQuest.getUuid())
+                .assignedDate(today)
+                .build();
+        try {
+            dailyQuestAssignmentRepository.saveAndFlush(assignment);
+        } catch (DataIntegrityViolationException raced) {
+            // Another request assigned today's quest first; use theirs.
+            logger.debug("Concurrent daily assignment for user {}, reusing the stored one", userId);
+            return dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today)
+                    .map(this::questForAssignment)
+                    .orElse(null);
+        }
+
+        logger.info("Assigned daily quest {} to user {}", randomQuest.getUuid(), userId);
+        return randomQuest;
+    }
+
+    /**
+     * The quest behind an assignment. If it was deleted or deactivated since
+     * (e.g. a moderator removed it), the user gets a replacement for free
+     * instead of an empty day.
+     */
+    private Quest questForAssignment(DailyQuestAssignment assignment) {
+        Optional<Quest> quest = questRepository.findByUuidAndDeletedFalse(assignment.getQuestId())
+                .filter(Quest::isActive);
+        if (quest.isPresent()) {
+            return quest.get();
+        }
+
+        Quest replacement = pickRandomQuest(assignment.getQuestId());
+        if (replacement == null) {
+            return null;
+        }
+        assignment.setQuestId(replacement.getUuid());
+        dailyQuestAssignmentRepository.save(assignment);
+        logger.info("Replaced removed daily quest for user {} with {}", assignment.getUserId(), replacement.getUuid());
+        return replacement;
+    }
+
+    /**
+     * Reroll today's quest if the user has rerolls left.
      */
     @Async
-    @Transactional
-    public CompletableFuture<Quest> rerollDailyQuest(UUID userId) {
+    public CompletableFuture<RerollOutcome> rerollDailyQuest(UUID userId) {
         return CompletableFuture.supplyAsync(() -> {
-            LocalDate today = LocalDate.now();
+            LocalDate today = today();
 
-            Optional<DailyQuestAssignment> existingAssignment =
+            Optional<DailyQuestAssignment> existing =
                     dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today);
-
-            if (existingAssignment.isEmpty()) {
-                return getDailyQuestForUser(userId).join();
+            if (existing.isEmpty()) {
+                Quest first = resolveDailyQuest(userId);
+                return first != null ? RerollOutcome.rerolled(first) : RerollOutcome.nothingElse();
             }
 
-            DailyQuestAssignment assignment = existingAssignment.get();
-
-            // Check if rerolls available
+            DailyQuestAssignment assignment = existing.get();
             if (!assignment.canReroll()) {
-                logger.info("User {} has no rerolls remaining", userId);
-                return null;
+                return RerollOutcome.exhausted();
             }
 
-            // Get a different random quest
-            UUID currentQuestId = assignment.getQuestId();
-            Quest newQuest = null;
-            int attempts = 0;
-
-            while (attempts < 5) {
-                Quest candidate = getRandomQuest().join();
-                if (candidate != null && !candidate.getUuid().equals(currentQuestId)) {
-                    newQuest = candidate;
-                    break;
-                }
-                attempts++;
-            }
-
+            Quest newQuest = pickRandomQuest(assignment.getQuestId());
             if (newQuest == null) {
-                // Fallback to any random quest
-                newQuest = getRandomQuest().join();
+                logger.info("No other quest available for reroll for user {}", userId);
+                return RerollOutcome.nothingElse();
             }
 
-            if (newQuest == null) {
-                logger.warn("No quests available for reroll for user {}", userId);
-                return null;
+            // Atomic check-and-increment: two parallel rerolls can't both spend the last one.
+            int updated = dailyQuestAssignmentRepository.rerollTo(assignment.getId(), newQuest.getUuid());
+            if (updated == 0) {
+                return RerollOutcome.exhausted();
             }
 
-            // Update assignment
-            assignment.setQuestId(newQuest.getUuid());
-            assignment.incrementRerolls();
-            dailyQuestAssignmentRepository.save(assignment);
-
-            logger.info("User {} rerolled daily quest to {} (rerolls used: {})",
-                    userId, newQuest.getUuid(), assignment.getRerollsUsed());
-
-            return newQuest;
+            logger.info("User {} rerolled daily quest to {}", userId, newQuest.getUuid());
+            return RerollOutcome.rerolled(newQuest);
         });
     }
 
@@ -208,9 +250,8 @@ public class QuestService {
     @Async
     public CompletableFuture<Map<String, Integer>> getRemainingRerolls(UUID userId) {
         return CompletableFuture.supplyAsync(() -> {
-            LocalDate today = LocalDate.now();
             Optional<DailyQuestAssignment> assignment =
-                    dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today);
+                    dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today());
 
             if (assignment.isEmpty()) {
                 return Map.of("rerollsUsed", 0, "rerollsRemaining", 3, "maxRerolls", 3);
@@ -219,7 +260,7 @@ public class QuestService {
             DailyQuestAssignment dailyQuest = assignment.get();
             int used = dailyQuest.getRerollsUsed();
             int max = dailyQuest.getMaxRerolls();
-            return Map.of("rerollsUsed", used, "rerollsRemaining", max - used, "maxRerolls", max);
+            return Map.of("rerollsUsed", used, "rerollsRemaining", Math.max(0, max - used), "maxRerolls", max);
         });
     }
 
@@ -227,13 +268,10 @@ public class QuestService {
      * Mark daily quest as completed
      */
     @Async
-    @Transactional
     public CompletableFuture<Boolean> completeDailyQuest(UUID userId) {
         return CompletableFuture.supplyAsync(() -> {
-            LocalDate today = LocalDate.now();
-
             Optional<DailyQuestAssignment> assignment =
-                    dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today);
+                    dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today());
 
             if (assignment.isEmpty()) {
                 return false;
@@ -241,16 +279,50 @@ public class QuestService {
 
             DailyQuestAssignment dailyQuest = assignment.get();
             if (dailyQuest.isCompleted()) {
-                return true; // Already completed
+                return true;
             }
 
             dailyQuest.setCompleted(true);
-            dailyQuest.setCompletedAt(java.time.LocalDateTime.now());
+            dailyQuest.setCompletedAt(LocalDateTime.now(questClock != null ? questClock : DEFAULT_CLOCK));
             dailyQuestAssignmentRepository.save(dailyQuest);
 
             logger.info("User {} completed daily quest {}", userId, dailyQuest.getQuestId());
             return true;
         });
+    }
+
+    // ---- Moderation: suggestions become daily quests only after approval ----
+
+    /** Suggestions waiting for review, oldest first. */
+    public List<Quest> getPendingQuests(int page, int size) {
+        PageRequest pageRequest = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100),
+                Sort.by(Sort.Direction.ASC, "createdAt"));
+        Page<Quest> pending = questRepository.findByActiveFalseAndDeletedFalse(pageRequest);
+        return pending.getContent();
+    }
+
+    /** Makes a suggestion eligible as a daily quest. Empty if missing or deleted. */
+    @Transactional
+    @CacheEvict(value = {"quests", "quest", "topQuests"}, allEntries = true)
+    public Optional<Quest> approveQuest(UUID questId, UUID moderatorId) {
+        Optional<Quest> quest = questRepository.findByUuidAndDeletedFalse(questId);
+        quest.ifPresent(q -> {
+            q.setActive(true);
+            questRepository.save(q);
+            logger.info("Quest {} approved by moderator {}", questId, moderatorId);
+        });
+        return quest;
+    }
+
+    /** Rejects a suggestion (or pulls a live quest) by soft-deleting it. */
+    @Transactional
+    @CacheEvict(value = {"quests", "quest", "topQuests"}, allEntries = true)
+    public boolean rejectQuest(UUID questId, UUID moderatorId) {
+        boolean removed = questRepository.softDelete(questId) > 0;
+        if (removed) {
+            logger.info("Quest {} rejected/removed by moderator {}", questId, moderatorId);
+        }
+        return removed;
     }
 
     /**
@@ -272,7 +344,8 @@ public class QuestService {
     }
 
     /**
-     * Delete a quest (soft delete)
+     * Delete a quest (soft delete). Only the creator may delete their own quest;
+     * admins use rejectQuest.
      */
     @Transactional
     @CacheEvict(value = {"quests", "quest", "topQuests"}, allEntries = true)
@@ -284,8 +357,7 @@ public class QuestService {
         }
 
         Quest quest = questOpt.get();
-        // Only creator can delete (admin check removed for now as per controller logic)
-        if (!quest.getCreatorUuid().equals(userId)) {
+        if (quest.getCreatorUuid() == null || !quest.getCreatorUuid().equals(userId)) {
             throw new RuntimeException("Only creator can delete quest");
         }
 

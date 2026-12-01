@@ -76,6 +76,13 @@ public class FollowService {
         return CompletableFuture.completedFuture(followRepository.existsById(followId));
     }
 
+    public List<UUID> getFollowedUserIds(UUID userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        return followRepository.findFollowedUserIdsByUserId(userId);
+    }
+
     /**
      * Returns a page of users that {@code userId} is following, with full profile info.
      * Returns an empty list if the user does not exist or has no followings.

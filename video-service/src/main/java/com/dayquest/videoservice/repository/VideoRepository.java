@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +20,13 @@ import java.util.UUID;
 public interface VideoRepository extends JpaRepository<Video, UUID>, JpaSpecificationExecutor<Video> {
 
     Page<Video> findByStatusAndDeletedFalse(VideoStatus status, Pageable pageable);
+
+    /** Bulk status move for one user's videos (ban: ACTIVE->BLOCKED, unban: BLOCKED->ACTIVE). */
+    @Modifying
+    @Query("UPDATE Video v SET v.status = :to WHERE v.userUuid = :userUuid AND v.status = :from")
+    int moveUserVideos(@Param("userUuid") UUID userUuid,
+                       @Param("from") VideoStatus from,
+                       @Param("to") VideoStatus to);
 
     Page<Video> findByUserUuidAndDeletedFalse(UUID userUuid, Pageable pageable);
 
@@ -39,6 +47,10 @@ public interface VideoRepository extends JpaRepository<Video, UUID>, JpaSpecific
     Page<Video> findTrendingVideos(Pageable pageable);
 
     List<Video> findByUserUuidAndStatusAndDeletedFalse(UUID userUuid, VideoStatus status);
+
+    List<Video> findByUserUuidOrderByCreatedAtDesc(UUID userUuid);
+
+    Page<Video> findByUserUuidInAndStatusAndDeletedFalse(Collection<UUID> userUuids, VideoStatus status, Pageable pageable);
 
     long countByUserUuidAndDeletedFalse(UUID userUuid);
 

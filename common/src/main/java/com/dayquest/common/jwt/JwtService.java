@@ -38,6 +38,7 @@ public class JwtService {
     private static final String TOKEN_TYPE_REFRESH = "refresh";
     private static final String ROLES_CLAIM = "roles";
     private static final String USERNAME_CLAIM = "username";
+    private static final String SESSION_ID_CLAIM = "sid";
 
     public UUID extractUserId(String token) {
         try {
@@ -46,6 +47,16 @@ public class JwtService {
             return UUID.fromString(uuidString);
         } catch (Exception e) {
             throw new RuntimeException("User ID extraction error: " + e.getMessage(), e);
+        }
+    }
+
+    public UUID extractSessionId(String token) {
+        try {
+            Claims claims = extractAllClaims(token);
+            String sid = claims.get(SESSION_ID_CLAIM, String.class);
+            return (sid != null && !sid.isBlank()) ? UUID.fromString(sid) : null;
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -76,15 +87,22 @@ public class JwtService {
 
     // Generate access token
     public String generateAccessToken(UUID userId, List<String> roles) {
-        return generateAccessToken(userId, null, roles);
+        return generateAccessToken(userId, null, roles, null);
     }
 
     public String generateAccessToken(UUID userId, String username, List<String> roles) {
+        return generateAccessToken(userId, username, roles, null);
+    }
+
+    public String generateAccessToken(UUID userId, String username, List<String> roles, UUID sessionId) {
         Map<String, Object> claims = new HashMap<>();
         claims.put(TOKEN_TYPE_CLAIM, TOKEN_TYPE_ACCESS);
         claims.put(ROLES_CLAIM, roles);
         if (username != null) {
             claims.put(USERNAME_CLAIM, username);
+        }
+        if (sessionId != null) {
+            claims.put(SESSION_ID_CLAIM, sessionId.toString());
         }
         return buildToken(claims, userId, accessTokenExpiration);
     }
@@ -110,6 +128,7 @@ public class JwtService {
     private String buildToken(Map<String, Object> extraClaims, UUID userId, long expiration) {
         return Jwts.builder()
                 .setClaims(extraClaims)
+                .setId(UUID.randomUUID().toString())
                 .setSubject(userId.toString())
                 .setIssuedAt(new Date(System.currentTimeMillis()))
                 .setExpiration(new Date(System.currentTimeMillis() + expiration))
