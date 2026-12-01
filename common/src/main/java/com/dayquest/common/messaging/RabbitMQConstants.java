@@ -30,6 +30,10 @@ public final class RabbitMQConstants {
     public static final String USER_DELETED_ROUTING_KEY = "user.deleted";
     public static final String VIDEO_HASHTAGS_ROUTING_KEY = "video.hashtags";
 
+    // Quest video stored -> quest-service marks the daily quest done
+    public static final String VIDEO_UPLOADED_QUEST_QUEUE = "video.uploaded.quest.queue.v1";
+    public static final String VIDEO_UPLOADED_ROUTING_KEY = "video.uploaded";
+
     // Automatic moderation (bans, report threshold) -> video-service
     public static final String MODERATION_VIDEO_QUEUE = "moderation.video.queue.v1";
     public static final String MODERATION_ROUTING_KEY = "moderation.content";

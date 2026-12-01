@@ -114,6 +114,18 @@ public class RabbitMQProducerConfig {
     }
 
     @Bean
+    public Queue videoUploadedQuestQueue() {
+        return QueueBuilder.durable(RabbitMQConstants.VIDEO_UPLOADED_QUEST_QUEUE)
+                .withArgument("x-dead-letter-exchange", RabbitMQConstants.DLX_EXCHANGE)
+                .build();
+    }
+
+    @Bean
+    public Binding videoUploadedQuestBinding(Queue videoUploadedQuestQueue, TopicExchange videoExchange) {
+        return BindingBuilder.bind(videoUploadedQuestQueue).to(videoExchange).with(RabbitMQConstants.VIDEO_UPLOADED_ROUTING_KEY);
+    }
+
+    @Bean
     public Queue moderationVideoQueue() {
         return QueueBuilder.durable(RabbitMQConstants.MODERATION_VIDEO_QUEUE)
                 .withArgument("x-dead-letter-exchange", RabbitMQConstants.DLX_EXCHANGE)

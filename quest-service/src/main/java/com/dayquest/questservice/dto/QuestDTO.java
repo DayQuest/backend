@@ -29,4 +29,6 @@ public class QuestDTO {
     private boolean disliked;
     /** false = community suggestion awaiting review; true = can be drawn as a daily quest. */
     private boolean active;
+    /** Only set on GET /quests/daily: true once today's quest video is uploaded. */
+    private boolean completedToday;
 }

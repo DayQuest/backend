@@ -310,7 +310,9 @@ public class QuestController {
             if (quest == null) {
                 return ResponseEntity.notFound().build();
             }
-            return ResponseEntity.ok(toQuestDTO(quest, Set.of(), Set.of()));
+            QuestDTO dto = toQuestDTO(quest, Set.of(), Set.of());
+            dto.setCompletedToday(questService.isDailyQuestCompleted(userId));
+            return ResponseEntity.ok(dto);
         });
     }
 

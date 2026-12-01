@@ -291,6 +291,35 @@ public class QuestService {
         });
     }
 
+    /**
+     * Marks today's quest done when a video for exactly that quest is uploaded.
+     * Videos for any other quest (an old one, or one rerolled away) change nothing.
+     */
+    public boolean completeDailyQuestForVideo(UUID userId, UUID questUuid) {
+        if (userId == null || questUuid == null) {
+            return false;
+        }
+        Optional<DailyQuestAssignment> assignment =
+                dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today());
+        if (assignment.isEmpty() || !questUuid.equals(assignment.get().getQuestId())) {
+            return false;
+        }
+        DailyQuestAssignment dailyQuest = assignment.get();
+        if (!dailyQuest.isCompleted()) {
+            dailyQuest.setCompleted(true);
+            dailyQuest.setCompletedAt(LocalDateTime.now(questClock != null ? questClock : DEFAULT_CLOCK));
+            dailyQuestAssignmentRepository.save(dailyQuest);
+            logger.info("User {} completed daily quest {}", userId, questUuid);
+        }
+        return true;
+    }
+
+    public boolean isDailyQuestCompleted(UUID userId) {
+        return dailyQuestAssignmentRepository.findByUserIdAndAssignedDate(userId, today())
+                .map(DailyQuestAssignment::isCompleted)
+                .orElse(false);
+    }
+
     // ---- Moderation: suggestions become daily quests only after approval ----
 
     /** Suggestions waiting for review, oldest first. */

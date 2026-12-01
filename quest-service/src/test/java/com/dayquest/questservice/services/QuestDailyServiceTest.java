@@ -185,4 +185,41 @@ class QuestDailyServiceTest {
         assertNull(outcome.quest());
         assertFalse(outcome.noRerollsLeft());
     }
+
+    @Test
+    @DisplayName("A video for today's quest marks the daily quest completed")
+    void videoForTodaysQuestCompletesIt() {
+        UUID questId = UUID.randomUUID();
+        DailyQuestAssignment today = assignment(questId, 0);
+        when(assignments.findByUserIdAndAssignedDate(userId, berlinToday)).thenReturn(Optional.of(today));
+
+        assertTrue(questService.completeDailyQuestForVideo(userId, questId));
+
+        assertTrue(today.isCompleted());
+        assertNotNull(today.getCompletedAt());
+        verify(assignments).save(today);
+        assertTrue(questService.isDailyQuestCompleted(userId));
+    }
+
+    @Test
+    @DisplayName("A video for a different quest leaves today's quest open")
+    void videoForOtherQuestDoesNothing() {
+        DailyQuestAssignment today = assignment(UUID.randomUUID(), 1);
+        when(assignments.findByUserIdAndAssignedDate(userId, berlinToday)).thenReturn(Optional.of(today));
+
+        assertFalse(questService.completeDailyQuestForVideo(userId, UUID.randomUUID()));
+
+        assertFalse(today.isCompleted());
+        verify(assignments, never()).save(any());
+        assertFalse(questService.isDailyQuestCompleted(userId));
+    }
+
+    @Test
+    @DisplayName("No assignment today means nothing to complete")
+    void noAssignmentNothingToComplete() {
+        when(assignments.findByUserIdAndAssignedDate(userId, berlinToday)).thenReturn(Optional.empty());
+
+        assertFalse(questService.completeDailyQuestForVideo(userId, UUID.randomUUID()));
+        assertFalse(questService.isDailyQuestCompleted(userId));
+    }
 }
