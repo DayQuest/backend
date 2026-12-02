@@ -1,6 +1,7 @@
 package com.dayquest.videoservice.controller;
 
 import com.dayquest.videoservice.dto.VideoDTO;
+import com.dayquest.videoservice.dto.VideoEdit;
 import com.dayquest.videoservice.dto.VideoUploadRequest;
 import com.dayquest.videoservice.model.Video;
 import com.dayquest.videoservice.model.VideoStatus;
@@ -43,7 +44,8 @@ class VideoControllerTest {
                 "<html><script>alert(1)</script></html>".getBytes());
 
         ResponseEntity<Object> response = videoController.uploadVideo(
-                fake, "Title", null, null, null, UUID.randomUUID().toString(), null, null).join();
+                fake, "Title", null, null, null, UUID.randomUUID().toString(), null, null, null, null, null, null,
+                null).join();
 
         assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, response.getStatusCode());
         org.mockito.Mockito.verifyNoInteractions(videoService);
@@ -58,6 +60,56 @@ class VideoControllerTest {
         assertEquals(HttpStatus.BAD_REQUEST, VideoController.validateUpload(file, "x".repeat(101), null).getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, VideoController.validateUpload(file, "ok", "x".repeat(1001)).getStatusCode());
         assertEquals(null, VideoController.validateUpload(file, "ok", "fine"));
+    }
+
+    @Test
+    @DisplayName("Forwards a valid cut (segments, legacy trim, mute) and rejects malformed ones with 400")
+    void handlesEdit() {
+        UUID userId = UUID.randomUUID();
+        MockMultipartFile file = new MockMultipartFile("file", "clip.mp4", "video/mp4", MP4_HEADER);
+        Video saved = Video.builder().uuid(UUID.randomUUID()).build();
+        when(videoService.uploadVideo(eq(file), any(VideoUploadRequest.class), eq(userId)))
+                .thenReturn(CompletableFuture.completedFuture(saved));
+        when(videoService.toDTO(saved, userId)).thenReturn(VideoDTO.builder().build());
+
+        ResponseEntity<Object> ok = videoController.uploadVideo(
+                file, "Title", null, null, null, userId.toString(), null, null,
+                null, null, "0-2.5, 4-9.25", true, null).join();
+        assertEquals(HttpStatus.OK, ok.getStatusCode());
+        ArgumentCaptor<VideoUploadRequest> reqCaptor = ArgumentCaptor.forClass(VideoUploadRequest.class);
+        verify(videoService).uploadVideo(eq(file), reqCaptor.capture(), eq(userId));
+        assertEquals(new VideoEdit(List.of(new VideoEdit.Segment(0, 2.5), new VideoEdit.Segment(4, 9.25)), true),
+                reqCaptor.getValue().getEdit());
+
+        String[] badSegments = {"0-5,4-9", "4-9,0-2", "0-3,4-4.2", "-1-4", "abc", "1-x", "0-1," .repeat(20) + "0-1"};
+        for (String bad : badSegments) {
+            ResponseEntity<Object> rejected = videoController.uploadVideo(
+                    file, "Title", null, null, null, userId.toString(), null, null, null, null, bad, null, null).join();
+            assertEquals(HttpStatus.BAD_REQUEST, rejected.getStatusCode(), bad);
+        }
+        ResponseEntity<Object> halfTrim = videoController.uploadVideo(
+                file, "Title", null, null, null, userId.toString(), null, null, 1.0, null, null, null, null).join();
+        assertEquals(HttpStatus.BAD_REQUEST, halfTrim.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("Legacy trim params become one segment; no cut and no mute means no edit")
+    void legacyTrimAndNoEdit() {
+        assertEquals(new VideoEdit(List.of(new VideoEdit.Segment(1.5, 9.25)), false),
+                VideoEdit.of(null, 1.5, 9.25, null));
+        assertNull(VideoEdit.of(null, null, null, null));
+        assertNull(VideoEdit.of(" ", null, null, false));
+        assertEquals(new VideoEdit(List.of(), true), VideoEdit.of(null, null, null, true));
+    }
+
+    @Test
+    @DisplayName("Edit metadata uses the keys and format the CDN worker reads")
+    void editMetadataKeys() {
+        var meta = new VideoEdit(List.of(new VideoEdit.Segment(0.5, 3), new VideoEdit.Segment(4, 12)), true)
+                .toMetadata();
+        assertEquals("0.500-3.000,4.000-12.000", meta.get("edit-segments"));
+        assertEquals("true", meta.get("edit-mute"));
+        assertNull(new VideoEdit(List.of(new VideoEdit.Segment(0, 3)), false).toMetadata().get("edit-mute"));
     }
 
     @Mock
@@ -100,7 +152,8 @@ class VideoControllerTest {
         when(videoService.toDTO(saved, userId)).thenReturn(dto);
 
         ResponseEntity<Object> response = videoController.uploadVideo(
-                file, "Title", "Desc", null, List.of("#quest", "daily"), userId.toString(), null, null).join();
+                file, "Title", "Desc", null, List.of("#quest", "daily"), userId.toString(), null, null, null, null, null, null,
+                null).join();
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         ArgumentCaptor<VideoUploadRequest> reqCaptor = ArgumentCaptor.forClass(VideoUploadRequest.class);
@@ -120,7 +173,7 @@ class VideoControllerTest {
         when(videoService.toDTO(saved, userId)).thenReturn(VideoDTO.builder().build());
 
         videoController.uploadVideo(file, "Title", "Desc", UUID.randomUUID(), null, userId.toString(),
-                "Buy just one grape", "luca").join();
+                "Buy just one grape", "luca", null, null, null, null, null).join();
 
         ArgumentCaptor<VideoUploadRequest> reqCaptor = ArgumentCaptor.forClass(VideoUploadRequest.class);
         verify(videoService).uploadVideo(eq(file), reqCaptor.capture(), eq(userId));

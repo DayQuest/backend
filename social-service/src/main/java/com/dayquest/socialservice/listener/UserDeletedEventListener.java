@@ -5,6 +5,7 @@ import com.dayquest.common.messaging.RabbitMQConstants;
 import com.dayquest.socialservice.repository.CommentRepository;
 import com.dayquest.socialservice.repository.FriendshipRepository;
 import com.dayquest.socialservice.repository.UserBlockRepository;
+import com.dayquest.socialservice.service.GroupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -22,13 +23,16 @@ public class UserDeletedEventListener {
     private final CommentRepository commentRepository;
     private final FriendshipRepository friendshipRepository;
     private final UserBlockRepository userBlockRepository;
+    private final GroupService groupService;
 
     public UserDeletedEventListener(CommentRepository commentRepository,
                                     FriendshipRepository friendshipRepository,
-                                    UserBlockRepository userBlockRepository) {
+                                    UserBlockRepository userBlockRepository,
+                                    GroupService groupService) {
         this.commentRepository = commentRepository;
         this.friendshipRepository = friendshipRepository;
         this.userBlockRepository = userBlockRepository;
+        this.groupService = groupService;
     }
 
     @RabbitListener(queues = RabbitMQConstants.USER_DELETED_SOCIAL_QUEUE)
@@ -48,6 +52,9 @@ public class UserDeletedEventListener {
             // Remove blocks in both directions
             int blocks = userBlockRepository.deleteAllForUser(event.getUserId());
             logger.info("Deleted {} blocks for user: {}", blocks, event.getUserId());
+
+            // Leave every group (ownership passes on, empty groups go) and drop invites
+            groupService.removeUserEverywhere(event.getUserId());
 
             logger.info("Successfully cleaned up all social data for user: {} ({})",
                     event.getUsername(), event.getUserId());

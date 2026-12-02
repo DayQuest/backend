@@ -25,7 +25,20 @@ public class FriendshipService {
     public Friendship sendFriendRequest(UUID userUuid, UUID friendUuid) {
         Optional<Friendship> existingFriendship = friendshipRepository.findFriendshipBetween(userUuid, friendUuid);
         if (existingFriendship.isPresent()) {
-            return existingFriendship.get();
+            Friendship existing = existingFriendship.get();
+            if (existing.getStatus() == FriendshipStatus.PENDING && existing.getFriendUuid().equals(userUuid)) {
+                // They already asked us: sending a request back means yes.
+                existing.setStatus(FriendshipStatus.ACCEPTED);
+                return friendshipRepository.save(existing);
+            }
+            if (existing.getStatus() == FriendshipStatus.DECLINED) {
+                // A declined request is not a permanent wall: ask again, with us as requester.
+                existing.setUserUuid(userUuid);
+                existing.setFriendUuid(friendUuid);
+                existing.setStatus(FriendshipStatus.PENDING);
+                return friendshipRepository.save(existing);
+            }
+            return existing;
         }
 
         Friendship friendship = new Friendship();
@@ -86,6 +99,16 @@ public class FriendshipService {
 
     public Page<Friendship> getPendingRequests(UUID userUuid, Pageable pageable) {
         return friendshipRepository.findByFriendUuidAndStatus(userUuid, FriendshipStatus.PENDING, pageable);
+    }
+
+    public Page<Friendship> getOutgoingRequests(UUID userUuid, Pageable pageable) {
+        return friendshipRepository.findByUserUuidAndStatus(userUuid, FriendshipStatus.PENDING, pageable);
+    }
+
+    public boolean areFriends(UUID a, UUID b) {
+        return friendshipRepository.findFriendshipBetween(a, b)
+                .map(f -> f.getStatus() == FriendshipStatus.ACCEPTED)
+                .orElse(false);
     }
 
     public Optional<Friendship> getFriendshipStatus(UUID userUuid, UUID friendUuid) {

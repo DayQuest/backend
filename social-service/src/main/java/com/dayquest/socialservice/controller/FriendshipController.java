@@ -15,8 +15,6 @@ import org.springframework.web.bind.annotation.*;
 import java.util.Map;
 import java.util.UUID;
 
-
-//TODO: Fully rethink/rewrite the friendship system and include to other microservices for only friend group quests/videos etc
 @RestController
 @RequestMapping("/friends")
 @Tag(name = "Friendships", description = "Friendship management endpoints")
@@ -131,6 +129,19 @@ public class FriendshipController {
         Page<FriendshipDTO> dtos = requests.map(f -> friendshipService.toDTO(f, userUuid));
 
         return ResponseEntity.ok(dtos);
+    }
+
+    @GetMapping("/outgoing")
+    @Operation(summary = "Get friend requests the current user sent that are still pending")
+    public ResponseEntity<Page<FriendshipDTO>> getOutgoingRequests(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestHeader("X-User-Id") String userIdHeader) {
+
+        UUID userUuid = UUID.fromString(userIdHeader);
+
+        Page<Friendship> requests = friendshipService.getOutgoingRequests(userUuid, PageRequest.of(page, size));
+        return ResponseEntity.ok(requests.map(f -> friendshipService.toDTO(f, userUuid)));
     }
 
     @GetMapping("/status/{otherUserUuid}")

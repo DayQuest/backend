@@ -74,7 +74,7 @@ class VideoServiceFollowingHashtagsTest {
         Video video = Video.builder().uuid(UUID.randomUUID()).userUuid(followed).status(VideoStatus.ACTIVE).build();
 
         when(userFollowingClient.getFollowedUserIds(userId)).thenReturn(List.of(followed));
-        when(videoRepository.findByUserUuidInAndStatusAndDeletedFalse(
+        when(videoRepository.findByUserUuidInAndStatusAndGroupUuidIsNullAndDeletedFalse(
                 eq(List.of(followed)), eq(VideoStatus.ACTIVE), any()))
                 .thenReturn(new PageImpl<>(List.of(video)));
 
@@ -104,7 +104,7 @@ class VideoServiceFollowingHashtagsTest {
             }
             return v;
         });
-        when(storageService.uploadVideo(any(), eq(videoId))).thenReturn("videos/clip.mp4");
+        when(storageService.uploadVideo(any(), eq(videoId), any())).thenReturn("videos/clip.mp4");
         doThrow(new RuntimeException("RabbitMQ down"))
                 .when(rabbitTemplate).convertAndSend(
                         eq(RabbitMQConstants.VIDEO_EXCHANGE),
@@ -139,7 +139,7 @@ class VideoServiceFollowingHashtagsTest {
             }
             return v;
         });
-        when(storageService.uploadVideo(any(), eq(videoId))).thenReturn("clip.mp4");
+        when(storageService.uploadVideo(any(), eq(videoId), any())).thenReturn("clip.mp4");
 
         videoService.uploadVideo(file, req, userId).join();
 

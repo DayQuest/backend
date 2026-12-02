@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Friend groups (social-service): create, invite friends only, accept/decline, leave/kick, owner hand-over, max 20 members; cleaned up on block and account deletion
+- Group quest pool plus one shared quest of the day per group (quest-service; separate tables, so nothing leaks into the public pool)
+- Group videos (video-service `group_uuid`): members only, excluded from every public feed including the algorithm service
+- `GET /friends/outgoing`; mutual friend requests auto-accept, declined requests can be resent
+- Known limitations (v1): CDN streams and the CDN `/api/videos/{video}` metadata are reachable by anyone holding the UUID; comments on group videos are not membership-checked
 - Flyway database migration support for all microservices
 - Integration tests with Testcontainers for user-service, quest-service, video-service, social-service, content-service
 - Redis-based distributed rate limiting via API Gateway

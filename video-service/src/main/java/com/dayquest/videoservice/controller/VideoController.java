@@ -1,6 +1,7 @@
 package com.dayquest.videoservice.controller;
 
 import com.dayquest.videoservice.dto.VideoDTO;
+import com.dayquest.videoservice.dto.VideoEdit;
 import com.dayquest.videoservice.dto.VideoUploadRequest;
 import com.dayquest.videoservice.model.Video;
 import com.dayquest.videoservice.model.VideoStatus;
@@ -52,13 +53,25 @@ public class VideoController {
             @RequestParam(value = "hashtags", required = false) List<String> hashtags,
             @RequestHeader("X-User-Id") String userIdHeader,
             @RequestParam(value = "questTitle", required = false) String questTitle,
-            @RequestHeader(value = "X-Username", required = false) String username) {
+            @RequestHeader(value = "X-Username", required = false) String username,
+            @RequestParam(value = "trimStart", required = false) Double trimStart,
+            @RequestParam(value = "trimEnd", required = false) Double trimEnd,
+            @RequestParam(value = "segments", required = false) String segments,
+            @RequestParam(value = "mute", required = false) Boolean mute,
+            @RequestParam(value = "groupUuid", required = false) UUID groupUuid) {
 
         UUID userUuid = UUID.fromString(userIdHeader);
 
         ResponseEntity<Object> rejected = validateUpload(file, title, description);
         if (rejected != null) {
             return CompletableFuture.completedFuture(rejected);
+        }
+        VideoEdit edit;
+        try {
+            edit = VideoEdit.of(segments, trimStart, trimEnd, mute);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.completedFuture(
+                    ResponseEntity.badRequest().body(Map.of("error", e.getMessage())));
         }
 
         VideoUploadRequest request = new VideoUploadRequest();
@@ -69,6 +82,10 @@ public class VideoController {
         request.setQuestTitle(questTitle != null && questTitle.length() > MAX_QUEST_TITLE_LENGTH
                 ? questTitle.substring(0, MAX_QUEST_TITLE_LENGTH) : questTitle);
         request.setUploaderUsername(username);
+        request.setEdit(edit);
+        request.setGroupUuid(groupUuid);
+        // Group uploads: member check + pin to the group's quest of today (throws 404/400/503).
+        videoService.prepareGroupUpload(request, userUuid);
 
         return videoService.uploadVideo(file, request, userUuid)
                 .thenApply(video -> ResponseEntity.ok((Object) videoService.toDTO(video, userUuid)))
@@ -132,7 +149,33 @@ public class VideoController {
             return ResponseEntity.notFound().build();
         }
 
+        if (!isAdmin && !isOwner && !videoService.canSee(video, userUuid)) {
+            return ResponseEntity.notFound().build();
+        }
+
         return ResponseEntity.ok(videoService.toDTO(video, userUuid));
+    }
+
+    @GetMapping("/groups/{groupId}")
+    @Operation(summary = "A friend group's videos, newest first (members only)",
+            description = "With questUuid, only the videos for that group quest, e.g. today's, "
+                    + "which tells the app who in the group has done it.")
+    public ResponseEntity<List<VideoDTO>> getGroupVideos(
+            @PathVariable UUID groupId,
+            @RequestParam(required = false) UUID questUuid,
+            @RequestHeader("X-User-Id") String userIdHeader) {
+        UUID viewer = UUID.fromString(userIdHeader);
+        List<VideoDTO> dtos = videoService.getGroupVideos(groupId, viewer, questUuid).stream()
+                .map(v -> videoService.toDTO(v, viewer))
+                .toList();
+        return ResponseEntity.ok(dtos);
+    }
+
+    /** True when the video exists and the user may see it (group videos: members only). */
+    private boolean visibleTo(UUID videoUuid, UUID userUuid) {
+        return videoService.getVideo(videoUuid)
+                .map(v -> userUuid.equals(v.getUserUuid()) || videoService.canSee(v, userUuid))
+                .orElse(false);
     }
 
     @GetMapping
@@ -304,6 +347,9 @@ public class VideoController {
             @RequestParam boolean isUpvote) {
 
         UUID userUuid = UUID.fromString(userIdHeader);
+        if (!visibleTo(uuid, userUuid)) {
+            return ResponseEntity.notFound().build();
+        }
         boolean success = isUpvote
                 ? videoService.upvoteVideo(uuid, userUuid)
                 : videoService.downvoteVideo(uuid, userUuid);
@@ -323,6 +369,9 @@ public class VideoController {
             @RequestHeader("X-User-Id") String userIdHeader) {
 
         UUID userUuid = UUID.fromString(userIdHeader);
+        if (!visibleTo(uuid, userUuid)) {
+            return ResponseEntity.notFound().build();
+        }
         videoService.markAsViewed(userUuid, uuid);
 
         return ResponseEntity.ok(Map.of("message", "Marked as viewed"));

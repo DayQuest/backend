@@ -3,6 +3,7 @@ package com.dayquest.socialservice.service;
 import com.dayquest.socialservice.model.Friendship;
 import com.dayquest.socialservice.model.UserBlock;
 import com.dayquest.socialservice.repository.FriendshipRepository;
+import com.dayquest.socialservice.repository.GroupInviteRepository;
 import com.dayquest.socialservice.repository.UserBlockRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -29,11 +30,14 @@ class UserBlockServiceTest {
     @Mock
     private FriendshipRepository friendshipRepository;
 
+    @Mock
+    private GroupInviteRepository groupInviteRepository;
+
     private UserBlockService userBlockService;
 
     @BeforeEach
     void setUp() {
-        userBlockService = new UserBlockService(userBlockRepository, friendshipRepository);
+        userBlockService = new UserBlockService(userBlockRepository, friendshipRepository, groupInviteRepository);
     }
 
     @Test

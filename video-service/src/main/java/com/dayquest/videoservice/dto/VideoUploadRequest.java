@@ -32,6 +32,12 @@ public class VideoUploadRequest {
     /** Set from the gateway's X-Username header, never from the client body. */
     private String uploaderUsername;
 
+    /** Optional cut from the app's editor; applied by the CDN transcode worker. */
+    private VideoEdit edit;
+
+    /** Friend group to post into; the video then stays inside that group. */
+    private UUID groupUuid;
+
 
 
 

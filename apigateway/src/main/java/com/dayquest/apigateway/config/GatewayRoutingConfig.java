@@ -170,6 +170,8 @@ public class GatewayRoutingConfig {
      * POST /friends/request - Send friend request
      * GET /hashtags - Get trending hashtags
      * GET /hashtags/{tag} - Get content by hashtag
+     * GET|POST /groups - My groups / create a group
+     * /groups/{id}, /groups/{id}/invites, /groups/invites/** - Friend groups
      */
     @Bean
     @Order(0)
@@ -177,6 +179,7 @@ public class GatewayRoutingConfig {
         return route("social-service")
                 .route(RequestPredicates.path("/comments/**"), HandlerFunctions.http())
                 .route(RequestPredicates.path("/friends/**"), HandlerFunctions.http())
+                .route(RequestPredicates.path("/groups/**"), HandlerFunctions.http())
                 .route(RequestPredicates.path("/hashtags/**"), HandlerFunctions.http())
                 .filter(lb("social-service"))
                 .build();

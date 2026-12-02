@@ -49,6 +49,9 @@ public class Video {
 
     private UUID questUuid;
 
+    /** Friend group this video belongs to; null for public videos. Group videos never show up publicly. */
+    private UUID groupUuid;
+
     private int upVotes = 0;
     private int downVotes = 0;
     private int views = 0;

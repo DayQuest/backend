@@ -32,25 +32,46 @@ public interface VideoRepository extends JpaRepository<Video, UUID>, JpaSpecific
 
     Page<Video> findByQuestUuidAndDeletedFalse(UUID questUuid, Pageable pageable);
 
-    @Query("SELECT v FROM Video v WHERE v.status = 'ACTIVE' AND v.deleted = false AND v.uuid NOT IN " +
-           "(SELECT vv.videoUuid FROM ViewedVideo vv WHERE vv.userUuid = :userUuid) " +
+    // Every public listing below filters group_uuid IS NULL: friend-group videos stay in their group.
+
+    Page<Video> findByStatusAndGroupUuidIsNullAndDeletedFalse(VideoStatus status, Pageable pageable);
+
+    Page<Video> findByQuestUuidAndGroupUuidIsNullAndDeletedFalse(UUID questUuid, Pageable pageable);
+
+    @Query("SELECT v FROM Video v WHERE v.status = 'ACTIVE' AND v.deleted = false AND v.groupUuid IS NULL " +
+           "AND v.uuid NOT IN (SELECT vv.videoUuid FROM ViewedVideo vv WHERE vv.userUuid = :userUuid) " +
            "ORDER BY RANDOM()")
     List<Video> findUnviewedVideosByUserUuid(@Param("userUuid") UUID userUuid, Pageable pageable);
 
-    @Query(value = "SELECT * FROM videos WHERE status = 'ACTIVE' AND deleted = false ORDER BY RANDOM() LIMIT 1", nativeQuery = true)
+    @Query(value = "SELECT * FROM videos WHERE status = 'ACTIVE' AND deleted = false AND group_uuid IS NULL "
+            + "ORDER BY RANDOM() LIMIT 1", nativeQuery = true)
     Optional<Video> findRandomVideo();
 
-    @Query("SELECT v FROM Video v WHERE v.status = 'ACTIVE' AND v.deleted = false ORDER BY v.createdAt DESC")
+    @Query("SELECT v FROM Video v WHERE v.status = 'ACTIVE' AND v.deleted = false AND v.groupUuid IS NULL "
+            + "ORDER BY v.createdAt DESC")
     Page<Video> findLatestVideos(Pageable pageable);
 
-    @Query("SELECT v FROM Video v WHERE v.status = 'ACTIVE' AND v.deleted = false ORDER BY v.score DESC")
+    @Query("SELECT v FROM Video v WHERE v.status = 'ACTIVE' AND v.deleted = false AND v.groupUuid IS NULL "
+            + "ORDER BY v.score DESC")
     Page<Video> findTrendingVideos(Pageable pageable);
 
+    /** All of a user's videos in a status, group videos included (account deletion, moderation). */
     List<Video> findByUserUuidAndStatusAndDeletedFalse(UUID userUuid, VideoStatus status);
+
+    /** A user's public videos in a status (profile page). */
+    List<Video> findByUserUuidAndStatusAndGroupUuidIsNullAndDeletedFalse(UUID userUuid, VideoStatus status);
 
     List<Video> findByUserUuidOrderByCreatedAtDesc(UUID userUuid);
 
-    Page<Video> findByUserUuidInAndStatusAndDeletedFalse(Collection<UUID> userUuids, VideoStatus status, Pageable pageable);
+    Page<Video> findByUserUuidInAndStatusAndGroupUuidIsNullAndDeletedFalse(
+            Collection<UUID> userUuids, VideoStatus status, Pageable pageable);
+
+    /** A friend group's feed. */
+    List<Video> findByGroupUuidAndStatusAndDeletedFalseOrderByCreatedAtDesc(
+            UUID groupUuid, VideoStatus status, Pageable pageable);
+
+    List<Video> findByGroupUuidAndQuestUuidAndStatusAndDeletedFalseOrderByCreatedAtDesc(
+            UUID groupUuid, UUID questUuid, VideoStatus status, Pageable pageable);
 
     long countByUserUuidAndDeletedFalse(UUID userUuid);
 
@@ -90,7 +111,7 @@ public interface VideoRepository extends JpaRepository<Video, UUID>, JpaSpecific
 
     // For backward compatibility
     default Page<Video> findByStatus(VideoStatus status, Pageable pageable) {
-        return findByStatusAndDeletedFalse(status, pageable);
+        return findByStatusAndGroupUuidIsNullAndDeletedFalse(status, pageable);
     }
 
     default Page<Video> findByUserUuid(UUID userUuid, Pageable pageable) {
@@ -98,7 +119,7 @@ public interface VideoRepository extends JpaRepository<Video, UUID>, JpaSpecific
     }
 
     default Page<Video> findByQuestUuid(UUID questUuid, Pageable pageable) {
-        return findByQuestUuidAndDeletedFalse(questUuid, pageable);
+        return findByQuestUuidAndGroupUuidIsNullAndDeletedFalse(questUuid, pageable);
     }
 
     default long countByUserUuid(UUID userUuid) {

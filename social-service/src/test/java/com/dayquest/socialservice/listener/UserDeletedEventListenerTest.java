@@ -4,6 +4,7 @@ import com.dayquest.common.events.UserDeletedEvent;
 import com.dayquest.socialservice.repository.CommentRepository;
 import com.dayquest.socialservice.repository.FriendshipRepository;
 import com.dayquest.socialservice.repository.UserBlockRepository;
+import com.dayquest.socialservice.service.GroupService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,6 +30,9 @@ class UserDeletedEventListenerTest {
     @Mock
     private UserBlockRepository userBlockRepository;
 
+    @Mock
+    private GroupService groupService;
+
     @InjectMocks
     private UserDeletedEventListener listener;
 
@@ -45,5 +49,6 @@ class UserDeletedEventListenerTest {
         verify(commentRepository).deleteByUserUuid(userId);
         verify(friendshipRepository).deleteAllForUser(userId);
         verify(userBlockRepository).deleteAllForUser(userId);
+        verify(groupService).removeUserEverywhere(userId);
     }
 }

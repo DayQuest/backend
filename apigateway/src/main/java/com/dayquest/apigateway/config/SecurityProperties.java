@@ -20,7 +20,10 @@ public class SecurityProperties {
             "/videos/following",
             "/videos/mine",
             "/quests/daily",
-            "/quests/daily/**"
+            "/quests/daily/**",
+            // Group content is members-only; never let a guest GET fall through.
+            "/quests/groups/**",
+            "/videos/groups/**"
     ));
 
     private boolean includeDevPublicPaths = true;

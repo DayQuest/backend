@@ -14,10 +14,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -47,6 +49,14 @@ public class VideoService {
 
     @Autowired(required = false)
     private UserBlockClient userBlockClient;
+
+    @Autowired(required = false)
+    private GroupMembershipClient groupMembershipClient;
+
+    @Autowired(required = false)
+    private GroupQuestClient groupQuestClient;
+
+    private static final int MAX_GROUP_FEED = 100;
 
     public VideoService(
             VideoRepository videoRepository,
@@ -82,6 +92,7 @@ public class VideoService {
             video.setUserUuid(userUuid);
             video.setQuestUuid(request.getQuestUuid());
             video.setQuestTitle(request.getQuestTitle());
+            video.setGroupUuid(request.getGroupUuid());
             video.setUploaderUsername(request.getUploaderUsername());
             List<String> normalizedHashtags = normalizeHashtags(request.getHashtags());
             video.setHashtags(normalizedHashtags);
@@ -93,7 +104,7 @@ public class VideoService {
 
             boolean uploaded = false;
             try {
-                String filePath = storageService.uploadVideo(file, video.getUuid());
+                String filePath = storageService.uploadVideo(file, video.getUuid(), request.getEdit());
                 video.setFilePath(filePath);
                 // The CDN worker transcodes the raw upload and flips the status
                 // to ACTIVE once the browser-safe video + thumbnail are ready.
@@ -107,7 +118,9 @@ public class VideoService {
             }
 
             Video savedVideo = videoRepository.save(video);
-            if (uploaded && !normalizedHashtags.isEmpty() && rabbitTemplate != null) {
+            // Group videos keep their hashtags but don't feed the public trending list.
+            if (uploaded && !normalizedHashtags.isEmpty() && savedVideo.getGroupUuid() == null
+                    && rabbitTemplate != null) {
                 try {
                     rabbitTemplate.convertAndSend(
                             RabbitMQConstants.VIDEO_EXCHANGE,
@@ -148,6 +161,7 @@ public class VideoService {
             // Default filter: status ACTIVE and deleted false
             predicates.add(criteriaBuilder.equal(root.get("status"), VideoStatus.ACTIVE));
             predicates.add(criteriaBuilder.isFalse(root.get("deleted")));
+            predicates.add(criteriaBuilder.isNull(root.get("groupUuid")));
 
             if (userUuid != null) {
                 predicates.add(criteriaBuilder.equal(root.get("userUuid"), userUuid));
@@ -180,6 +194,60 @@ public class VideoService {
         return ownerUuid != null && hiddenUserIdsFor(currentUserUuid).contains(ownerUuid);
     }
 
+    /** Public videos are visible to anyone; group videos only to members of that group. */
+    public boolean canSee(Video video, UUID viewerUuid) {
+        if (video.getGroupUuid() == null) {
+            return true;
+        }
+        if (viewerUuid == null || groupMembershipClient == null) {
+            return false;
+        }
+        return groupMembershipClient.roleOf(video.getGroupUuid(), viewerUuid).isPresent();
+    }
+
+    /**
+     * For an upload into a friend group: the uploader must be a member and the
+     * video is filed under the group's quest of today (title taken from
+     * quest-service, not from the client). No-op for public uploads.
+     */
+    public void prepareGroupUpload(VideoUploadRequest request, UUID userUuid) {
+        UUID groupId = request.getGroupUuid();
+        if (groupId == null) {
+            return;
+        }
+        if (groupMembershipClient == null || groupQuestClient == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Groups are unavailable");
+        }
+        groupMembershipClient.requireMember(groupId, userUuid);
+        GroupQuestClient.TodaysQuest today = groupQuestClient.todaysQuest(groupId, userUuid)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The group has no quest today"));
+        if (request.getQuestUuid() != null && !request.getQuestUuid().equals(today.questUuid())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "That is not the group's quest today");
+        }
+        request.setQuestUuid(today.questUuid());
+        request.setQuestTitle(today.title());
+    }
+
+    /**
+     * A friend group's videos, newest first, members only (404 otherwise).
+     * With {@code questUuid}, only the videos for that group quest.
+     */
+    public List<Video> getGroupVideos(UUID groupId, UUID viewerUuid, UUID questUuid) {
+        if (groupMembershipClient == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Groups are unavailable");
+        }
+        groupMembershipClient.requireMember(groupId, viewerUuid);
+        Pageable limit = PageRequest.of(0, MAX_GROUP_FEED);
+        List<Video> videos = questUuid != null
+                ? videoRepository.findByGroupUuidAndQuestUuidAndStatusAndDeletedFalseOrderByCreatedAtDesc(
+                        groupId, questUuid, VideoStatus.ACTIVE, limit)
+                : videoRepository.findByGroupUuidAndStatusAndDeletedFalseOrderByCreatedAtDesc(
+                        groupId, VideoStatus.ACTIVE, limit);
+        Set<UUID> hidden = hiddenUserIdsFor(viewerUuid);
+        return hidden.isEmpty() ? videos : videos.stream().filter(v -> !hidden.contains(v.getUserUuid())).toList();
+    }
+
     public Page<Video> getVideos(Pageable pageable) {
         return videoRepository.findByStatus(VideoStatus.ACTIVE, pageable);
     }
@@ -194,7 +262,8 @@ public class VideoService {
 
     /** What anyone may see on a profile: only finished, non-deleted videos. */
     public List<Video> getPublicVideosByOwner(UUID userUuid) {
-        return videoRepository.findByUserUuidAndStatusAndDeletedFalse(userUuid, VideoStatus.ACTIVE).stream()
+        return videoRepository.findByUserUuidAndStatusAndGroupUuidIsNullAndDeletedFalse(userUuid, VideoStatus.ACTIVE)
+                .stream()
                 .sorted(java.util.Comparator.comparing(Video::getCreatedAt,
                         java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
                 .toList();
@@ -224,7 +293,8 @@ public class VideoService {
         if (followedIds.isEmpty()) {
             return Page.empty(pageable);
         }
-        return videoRepository.findByUserUuidInAndStatusAndDeletedFalse(followedIds, VideoStatus.ACTIVE, pageable);
+        return videoRepository.findByUserUuidInAndStatusAndGroupUuidIsNullAndDeletedFalse(
+                followedIds, VideoStatus.ACTIVE, pageable);
     }
 
     public List<String> normalizeHashtags(List<String> rawHashtags) {
@@ -438,6 +508,7 @@ public class VideoService {
         dto.setUsername(video.getUploaderUsername());
         dto.setQuestUuid(video.getQuestUuid());
         dto.setQuestTitle(video.getQuestTitle());
+        dto.setGroupUuid(video.getGroupUuid());
         dto.setUpVotes(video.getUpVotes());
         dto.setDownVotes(video.getDownVotes());
         dto.setViews(video.getViews());

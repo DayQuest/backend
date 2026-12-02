@@ -120,11 +120,21 @@ Authorization: Bearer <access_token>
 | `GET` | `/quests/random` | Get a random quest | Bearer |
 | `GET` | `/quests/user/{userId}` | Get quests by user | Bearer |
 
+#### Group quests (`/quests/groups/{groupId}/**`, members only, else 404)
+
+| Method | Path | Description | Auth |
+|---|---|---|---|
+| `GET` | `/quests/groups/{groupId}/pool` | The group's quest pool | Bearer |
+| `POST` | `/quests/groups/{groupId}/pool` | Add a quest (title 3–100, description ≤ 1000; pool max 200) | Bearer |
+| `DELETE` | `/quests/groups/{groupId}/pool/{questId}` | Remove a quest (creator or group owner) | Bearer |
+| `GET` | `/quests/groups/{groupId}/today` | Today's group quest, same for every member (204 = empty pool) | Bearer |
+| `GET` | `/quests/groups/{groupId}/history?days=7` | Past group quests (1–60 days) | Bearer |
+
 ### Video Service (`/videos/**`)
 
 | Method | Path | Description | Auth |
 |---|---|---|---|
-| `POST` | `/videos/upload` | Upload a video (multipart, max 500MB) | Bearer |
+| `POST` | `/videos/upload` | Upload a video (multipart, max 500MB). Optional `groupUuid` posts into a group: members only, pinned to today's group quest | Bearer |
 | `GET` | `/videos` | Get videos (filters: userUuid, questUuid, page, size, sort) | Bearer |
 | `GET` | `/videos/mine` | Get all videos owned by the caller (all statuses) | Bearer |
 | `GET` | `/videos/{uuid}` | Get video by UUID | Bearer |
@@ -134,6 +144,9 @@ Authorization: Bearer <access_token>
 | `DELETE` | `/videos/{uuid}` | Delete a video (owner or admin) | Bearer / Admin |
 | `POST` | `/videos/{uuid}/hide` | Hide a video for moderation (`UNDER_REVIEW`) | Admin (`ROLE_ADMIN`) |
 | `POST` | `/videos/{uuid}/unhide` | Restore a hidden video to `ACTIVE` | Admin (`ROLE_ADMIN`) |
+| `GET` | `/videos/groups/{groupId}?questUuid=` | Group feed, newest first (members only, else 404) | Bearer |
+
+Group videos never appear in public listings (`/videos`, `/videos/next`, profiles, following feed, algorithm feed). `/videos/{uuid}`, `/vote` and `/view` answer 404 to non-members.
 
 ### Social Service
 
@@ -169,6 +182,26 @@ Authorization: Bearer <access_token>
 | `GET` | `/friends/pending` | Get pending requests (paginated) | Bearer |
 | `GET` | `/friends/status/{otherUserUuid}` | Get friendship status | Bearer |
 | `GET` | `/friends/count` | Get total friend count | Bearer |
+| `GET` | `/friends/outgoing` | Requests the caller sent that are still pending | Bearer |
+
+Sending a request to someone who already sent you one accepts it; a declined request can be sent again.
+
+#### Groups (`/groups/**`, max 20 members, friends only)
+
+| Method | Path | Description | Auth |
+|---|---|---|---|
+| `POST` | `/groups` | Create a group (caller becomes OWNER) | Bearer |
+| `GET` | `/groups` | The caller's groups | Bearer |
+| `GET` | `/groups/{groupId}` | Group with members (members only, else 404) | Bearer |
+| `PATCH` | `/groups/{groupId}` | Rename / describe (owner) | Bearer |
+| `DELETE` | `/groups/{groupId}` | Delete the group (owner) | Bearer |
+| `GET` | `/groups/{groupId}/membership` | Caller's role; 404 if not a member (used by quest- and video-service) | Bearer |
+| `GET` | `/groups/{groupId}/invites` | Pending invites of the group (members) | Bearer |
+| `POST` | `/groups/{groupId}/invites/{userUuid}` | Invite a friend (403 non-friend or blocked, 409 full) | Bearer |
+| `GET` | `/groups/invites` | Caller's pending invites | Bearer |
+| `POST` | `/groups/invites/{inviteId}/accept` | Accept an invite | Bearer |
+| `POST` | `/groups/invites/{inviteId}/decline` | Decline an invite | Bearer |
+| `DELETE` | `/groups/{groupId}/members/{userUuid}` | Leave (self) or kick (owner). An owner leaving hands ownership to the oldest member; the last member leaving deletes the group | Bearer |
 
 #### Hashtags (`/hashtags/**`)
 

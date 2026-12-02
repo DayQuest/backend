@@ -3,6 +3,7 @@ package com.dayquest.socialservice.service;
 import com.dayquest.socialservice.dto.BlockedUserDTO;
 import com.dayquest.socialservice.model.UserBlock;
 import com.dayquest.socialservice.repository.FriendshipRepository;
+import com.dayquest.socialservice.repository.GroupInviteRepository;
 import com.dayquest.socialservice.repository.UserBlockRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,16 +20,20 @@ public class UserBlockService {
 
     private final UserBlockRepository userBlockRepository;
     private final FriendshipRepository friendshipRepository;
+    private final GroupInviteRepository groupInviteRepository;
 
     public UserBlockService(UserBlockRepository userBlockRepository,
-                            FriendshipRepository friendshipRepository) {
+                            FriendshipRepository friendshipRepository,
+                            GroupInviteRepository groupInviteRepository) {
         this.userBlockRepository = userBlockRepository;
         this.friendshipRepository = friendshipRepository;
+        this.groupInviteRepository = groupInviteRepository;
     }
 
     /**
      * Blocks {@code blockedUuid} for {@code blockerUuid}. Any existing
-     * friendship or pending request between the two users is removed.
+     * friendship or pending request between the two users is removed, and so
+     * are open group invites either of them sent the other.
      */
     @Transactional
     public UserBlock blockUser(UUID blockerUuid, UUID blockedUuid) {
@@ -38,6 +43,7 @@ public class UserBlockService {
 
         friendshipRepository.findFriendshipBetween(blockerUuid, blockedUuid)
                 .ifPresent(friendshipRepository::delete);
+        groupInviteRepository.deletePendingBetween(blockerUuid, blockedUuid);
 
         return userBlockRepository.findByBlockerUuidAndBlockedUuid(blockerUuid, blockedUuid)
                 .orElseGet(() -> {

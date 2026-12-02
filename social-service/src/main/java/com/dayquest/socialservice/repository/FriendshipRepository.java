@@ -30,6 +30,8 @@ public interface FriendshipRepository extends JpaRepository<Friendship, UUID> {
             @Param("user1") UUID user1,
             @Param("user2") UUID user2);
 
+    Page<Friendship> findByUserUuidAndStatus(UUID userUuid, FriendshipStatus status, Pageable pageable);
+
     Page<Friendship> findByFriendUuidAndStatus(UUID friendUuid, FriendshipStatus status, Pageable pageable);
 
     @Query("SELECT COUNT(f) FROM Friendship f WHERE " +
