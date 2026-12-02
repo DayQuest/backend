@@ -1,5 +1,6 @@
 package com.dayquest.videoservice.service;
 
+import com.dayquest.videoservice.dto.VideoEdit;
 import io.minio.*;
 import io.minio.http.Method;
 import org.slf4j.Logger;
@@ -34,6 +35,14 @@ public class StorageService {
     }
 
     public String uploadVideo(MultipartFile file, UUID videoUuid) {
+        return uploadVideo(file, videoUuid, null);
+    }
+
+    /**
+     * Stores the raw upload for the CDN worker. An edit goes on as object user
+     * metadata, written in the same PUT, so the worker never sees the file without it.
+     */
+    public String uploadVideo(MultipartFile file, UUID videoUuid, VideoEdit edit) {
         // Name and type come from the sniffed bytes, never from the client.
         VideoFileType type;
         try {
@@ -46,14 +55,18 @@ public class StorageService {
             // Upload the raw file to the bucket watched by the CDN transcode worker.
             // The worker converts it to browser-safe H.264/yuv420p, creates a
             // thumbnail, moves it to the public videos bucket and marks it ACTIVE.
-            minioClient.putObject(PutObjectArgs.builder()
+            PutObjectArgs.Builder put = PutObjectArgs.builder()
                     .bucket(rawVideoBucket)
                     .object(fileName)
                     .stream(file.getInputStream(), file.getSize(), -1)
-                    .contentType(type.contentType())
-                    .build());
+                    .contentType(type.contentType());
+            if (edit != null) {
+                put.userMetadata(edit.toMetadata());
+            }
+            minioClient.putObject(put.build());
 
-            logger.info("Video uploaded successfully: {}", fileName);
+            logger.info("Video uploaded successfully: {}{}", fileName,
+                    edit != null ? " (edit " + edit.toMetadata() + ")" : "");
             return fileName;
         } catch (Exception e) {
             logger.error("Failed to upload video: {}", fileName, e);
